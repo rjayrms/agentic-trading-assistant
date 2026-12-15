@@ -6,6 +6,12 @@ A local-first, autonomous paper-trading and backtesting system for **US Equities
 
 ---
 
+## 🖥️ Dashboard Preview
+
+![Agentic Multi-Asset Trading Dashboard](docs/ui_preview.png)
+
+---
+
 ## 🎯 Problem & Motivation
 
 Automated trading prototypes often fail in three predictable ways:
