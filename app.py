@@ -73,7 +73,7 @@ with st.sidebar:
                 kwargs={"timeframe": timeframe},
             )
         st.caption(f"🟢 Auto-run active: scanning every `{auto_interval}m` on `{timeframe}` bars.")
-
+    else:
         if existing_job is not None:
             scheduler.remove_job("auto_cycle")
         st.caption("⚪ Auto-run paused (manual mode).")
@@ -280,7 +280,13 @@ with tab_optimizer:
             st.markdown("**🧠 LLM Researcher Rationale**")
             st.info(params.get("rationale", "No rationale recorded."))
 
-    st.markdown(f"**📝 Operator Strategy Notes for `{view_sym}`** *(Injected directly into Strategist LLM prompt)*")
+    st.markdown(f"**📝 Operator Strategy Notes for `{view_sym}`** *(Stored in `data/best_strategy.json` -> `strategies['{view_sym}']['notes']`)*")
+
+    # Show persistent save confirmation banner after rerun
+    saved_msg_key = f"notes_saved_msg_{view_sym}"
+    if st.session_state.get(saved_msg_key):
+        st.success(st.session_state.pop(saved_msg_key))
+
     current_notes = entry.get("notes", "") if entry else ""
     updated_notes = st.text_area(
         "Strategy Notes",
@@ -289,7 +295,16 @@ with tab_optimizer:
         label_visibility="collapsed",
         key=f"notes_input_{view_sym}",
     )
-    if st.button(f"💾 Save Strategy Notes for {view_sym}"):
-        update_strategy_notes(view_sym, updated_notes)
-        st.success(f"Saved Strategy Notes for `{view_sym}`!")
-        st.rerun()
+
+    note_col1, note_col2 = st.columns([1, 2])
+    with note_col1:
+        if st.button(f"💾 Save Strategy Notes for {view_sym}", width="stretch"):
+            update_strategy_notes(view_sym, updated_notes)
+            st.session_state[saved_msg_key] = f"✅ Strategy note is saved for {view_sym} in data/best_strategy.json!"
+            st.toast(f"Strategy note is saved for {view_sym}!", icon="✅")
+            st.rerun()
+    with note_col2:
+        last_note_ts = entry.get("notes_updated_at_utc") if entry else None
+        if last_note_ts:
+            st.caption(f"Last saved: `{last_note_ts}`")
+
