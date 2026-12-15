@@ -47,3 +47,13 @@ This document outlines the architectural trade-offs, failure modes encountered d
 
 * **Problem:** Running optimization scripts purely in the CLI makes it easy to lose track of whether `data/best_strategy.json` is stale, which symbol/timeframe generated it, or whether it passed out-of-sample holdout validation.
 * **Design Solution:** Split `app.py` into dedicated **Live Paper Execution & Telemetry** and **Strategy Optimizer & Backtest Lab** tabs. Operators can verify `out_of_sample_verified` status, compare Train vs. Validation metrics side-by-side, inspect `gemma4:12b`'s optimization rationale, and trigger bounded parameter searches directly from the browser before live paper cycles consume the updated rules.
+
+---
+
+## 6. Multi-Timeframe Support (`5m`–`1d`) & Intraday Lookback Clamping
+
+* **Problem:** Supporting sub-hourly intervals (`5m`, `15m`, `30m`) alongside `1h` and `1d` introduces upstream API constraints—specifically, `yfinance` restricts sub-hourly historical queries to a maximum 60-day lookback window and raises empty-data errors if a user requests `6mo`, `1y`, or `2y` on a 15-minute chart.
+* **Design Solution:**
+  * **Interval-Aware Default Lookbacks (`src/data.py`):** Added `INTERVAL_DEFAULT_PERIODS` so live watchlist scans (`period=None`) automatically fetch appropriate warmup windows (`7d` for `5m`, `14d` for `15m`, `30d` for `30m`, `60d` for `1h`, `1y` for `1d`).
+  * **Automatic Sub-Hourly Clamping (`src/backtest.py`):** Added `SUB_HOURLY_INTERVALS` guard logic inside `load_train_val_data()` to automatically clamp long lookback requests (`6mo`–`2y`) to `"60d"` whenever `5m`, `15m`, or `30m` is selected in the Optimizer Lab, paired with dynamic chart window scaling (`5d` / `14d` / `6mo`) in `app.py`.
+
