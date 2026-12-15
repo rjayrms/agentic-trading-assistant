@@ -56,4 +56,15 @@ This document outlines the architectural trade-offs, failure modes encountered d
 * **Design Solution:**
   * **Interval-Aware Default Lookbacks (`src/data.py`):** Added `INTERVAL_DEFAULT_PERIODS` so live watchlist scans (`period=None`) automatically fetch appropriate warmup windows (`7d` for `5m`, `14d` for `15m`, `30d` for `30m`, `60d` for `1h`, `1y` for `1d`).
   * **Automatic Sub-Hourly Clamping (`src/backtest.py`):** Added `SUB_HOURLY_INTERVALS` guard logic inside `load_train_val_data()` to automatically clamp long lookback requests (`6mo`–`2y`) to `"60d"` whenever `5m`, `15m`, or `30m` is selected in the Optimizer Lab, paired with dynamic chart window scaling (`5d` / `14d` / `6mo`) in `app.py`.
+  
+  ---
+
+## 7. In-App Background Scheduling, Per-Symbol Profiles & Strategy Notes
+
+* **Problem:** Running scheduled trading loops required launching a separate terminal process (`python -m src.runner --loop`), while storing a single global `best_strategy.json` meant optimizing `NVDA` overwrote `SPY` or `BTC-USD` parameters. Additionally, operators needed a way to pass qualitative regime context (e.g., earnings or macro events) to the Strategist agent without editing Python source code.
+* **Design Solution:**
+  * **Singleton Background Scheduler (`app.py`):** Cached an `APScheduler` `BackgroundScheduler` via `@st.cache_resource` so Streamlit UI reruns never spawn duplicate threads, enabling a one-click **Enable Background Auto-Run** toggle and interval selector directly in the sidebar.
+  * **Per-Symbol Profile Store & Auto-Migration (`src/optimizer.py`, `src/agents.py`):** Upgraded `data/best_strategy.json` to store independent configurations keyed by ticker (`strategies[symbol]`) with automatic migration from legacy single-symbol files, ensuring `run_strategist_agent()` loads the exact parameters matching `snapshot.data_symbol`.
+  * **Human-in-the-Loop Strategy Notes (`app.py`, `src/agents.py`):** Added a per-symbol Strategy Notes editor in the Optimizer Lab tab (`update_strategy_notes()`) that appends operator guidance directly into the Strategist's prompt context.
+
 
