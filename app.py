@@ -1,5 +1,8 @@
 import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
+import yfinance as yf
 
 from src.broker import BrokerAdapter
 from src.config import DEFAULT_RISK_LIMITS, DEFAULT_WATCHLIST, MODELS, SETTINGS
@@ -55,11 +58,133 @@ col2.metric("Available Cash", f"${acct.cash_usd:,.2f}")
 col3.metric("Open Positions", f"{acct.open_positions_count} / {DEFAULT_RISK_LIMITS.max_open_positions}")
 col4.metric("Tracked Assets", f"{len(DEFAULT_WATCHLIST)} ({', '.join(a.broker_symbol for a in DEFAULT_WATCHLIST)})")
 
+# --- Live Alpaca Open Positions Table ---
+st.subheader("💼 Live Open Positions (Alpaca Paper)")
+open_positions = broker.get_open_positions()
+
+if not broker.has_credentials:
+    st.info("Running in `local_dry_run` mode. Add `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` to `.env` to track live paper fills.")
+elif not open_positions:
+    st.caption("No open positions currently held on your Alpaca Paper account.")
+else:
+    st.dataframe(pd.DataFrame(open_positions), width="stretch", hide_index=True)
+
+st.divider()
+
+# --- Visual Market & Agent Decision Charts ---
+st.subheader("📊 Visual Market Structure & Agent Trade Levels")
+logs = ledger.get_recent_logs(limit=50)
+
+chart_col1, chart_col2 = st.columns([2, 1])
+
+with chart_col1:
+    selected_asset = st.selectbox(
+        "Select Asset to Inspect",
+        options=DEFAULT_WATCHLIST,
+        format_func=lambda a: f"{a.broker_symbol} ({a.asset_type})",
+    )
+
+    hist = yf.Ticker(selected_asset.data_symbol).history(period="14d", interval=timeframe, auto_adjust=True)
+    if isinstance(hist.columns, pd.MultiIndex):
+        hist.columns = hist.columns.get_level_values(0)
+
+    if not hist.empty:
+        hist["EMA_20"] = hist["Close"].ewm(span=20, adjust=False).mean()
+        hist["EMA_50"] = hist["Close"].ewm(span=50, adjust=False).mean()
+        plot_df = hist.tail(60)
+
+        fig = go.Figure()
+        fig.add_trace(
+            go.Candlestick(
+                x=plot_df.index,
+                open=plot_df["Open"],
+                high=plot_df["High"],
+                low=plot_df["Low"],
+                close=plot_df["Close"],
+                name="Price",
+            )
+        )
+        fig.add_trace(
+            go.Scatter(x=plot_df.index, y=plot_df["EMA_20"], mode="lines", name="EMA 20", line=dict(color="#00CC96", width=1.5))
+        )
+        fig.add_trace(
+            go.Scatter(x=plot_df.index, y=plot_df["EMA_50"], mode="lines", name="EMA 50", line=dict(color="#FFA15A", width=1.5))
+        )
+
+        # Overlay latest logged agent levels for this asset
+        matching_logs = [r for r in logs if r["broker_symbol"] == selected_asset.broker_symbol and r["entry_price"] is not None]
+        if matching_logs:
+            latest = matching_logs[0]
+            fig.add_hline(
+                y=latest["entry_price"],
+                line_dash="dot",
+                line_color="#636EFA",
+                annotation_text=f"Proposed Entry (${latest['entry_price']:,.2f})",
+            )
+            if latest["stop_loss_price"] is not None:
+                fig.add_hline(
+                    y=latest["stop_loss_price"],
+                    line_dash="dash",
+                    line_color="#EF553B",
+                    annotation_text=f"Stop-Loss (${latest['stop_loss_price']:,.2f})",
+                )
+            if latest["take_profit_price"] is not None:
+                fig.add_hline(
+                    y=latest["take_profit_price"],
+                    line_dash="dash",
+                    line_color="#00CC96",
+                    annotation_text=f"Take-Profit (${latest['take_profit_price']:,.2f})",
+                )
+
+        fig.update_layout(
+            height=420,
+            margin=dict(l=10, r=10, t=30, b=10),
+            xaxis_rangeslider_visible=False,
+            template="plotly_dark",
+            title=f"{selected_asset.broker_symbol} ({timeframe}) — Price, EMAs & Latest Agent Levels",
+        )
+        st.plotly_chart(fig, width="stretch")
+
+with chart_col2:
+    st.markdown("**Agent Action & Confidence Summary**")
+    if logs:
+        df_chart = pd.DataFrame(logs)
+        action_counts = df_chart["action"].value_counts().reset_index()
+        action_counts.columns = ["Action", "Count"]
+        pie_fig = px.pie(
+            action_counts,
+            names="Action",
+            values="Count",
+            hole=0.45,
+            color="Action",
+            color_discrete_map={"BUY": "#00CC96", "SELL": "#EF553B", "HOLD": "#636EFA"},
+            template="plotly_dark",
+        )
+        pie_fig.update_layout(height=210, margin=dict(l=10, r=10, t=10, b=10))
+        st.plotly_chart(pie_fig, width="stretch")
+
+        conf_df = df_chart.dropna(subset=["confidence"]).head(12).iloc[::-1]
+        if not conf_df.empty:
+            bar_fig = px.bar(
+                conf_df,
+                x="broker_symbol",
+                y="confidence",
+                color="action",
+                color_discrete_map={"BUY": "#00CC96", "SELL": "#EF553B", "HOLD": "#636EFA"},
+                range_y=[0, 1.0],
+                template="plotly_dark",
+                title="Recent Confidence Scores (0.65 Threshold)",
+            )
+            bar_fig.add_hline(y=0.65, line_dash="dash", line_color="yellow")
+            bar_fig.update_layout(height=210, margin=dict(l=10, r=10, t=35, b=10))
+            st.plotly_chart(bar_fig, width="stretch")
+    else:
+        st.info("Run a cycle to populate agent decision charts.")
+
 st.divider()
 
 # --- Audit Ledger & Decision Inspection ---
 st.subheader("📋 Autonomous Cycle Audit Log")
-logs = ledger.get_recent_logs(limit=50)
 
 if not logs:
     st.info("No cycles logged yet. Click **Run Autonomous Cycle Now** in the sidebar to evaluate your watchlist.")
@@ -83,7 +208,6 @@ else:
     ]
     st.dataframe(df[display_cols], width="stretch", hide_index=True)
 
-    # Export Button
     csv_data = df[display_cols].to_csv(index=False).encode("utf-8")
     st.download_button(
         label="⬇️ Export Audit Log (.csv)",

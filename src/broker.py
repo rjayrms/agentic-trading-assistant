@@ -75,7 +75,37 @@ class BrokerAdapter:
             open_positions_count=len(held_symbols),
             held_symbols=held_symbols,
         )
+    
+    def get_open_positions(self) -> list[dict]:
+        """Fetch live open positions with unrealized P&L from Alpaca (returns empty list in dry-run)."""
+        if self.client is None:
+            return []
 
+        positions = self.client.get_all_positions()
+        rows: list[dict] = []
+        for pos in positions:
+            qty = float(pos.qty)
+            avg_entry = float(pos.avg_entry_price)
+            current_price = float(pos.current_price)
+            market_val = float(pos.market_value)
+            unrealized_pl = float(pos.unrealized_pl)
+            unrealized_plpc = float(pos.unrealized_plpc) * 100
+
+            rows.append(
+                {
+                    "Symbol": pos.symbol,
+                    "Asset Class": str(pos.asset_class),
+                    "Side": str(pos.side),
+                    "Qty": round(qty, 6),
+                    "Avg Entry": f"${avg_entry:,.2f}",
+                    "Current Price": f"${current_price:,.2f}",
+                    "Market Value": f"${market_val:,.2f}",
+                    "Unrealized P&L ($)": f"${unrealized_pl:+,.2f}",
+                    "Unrealized P&L (%)": f"{unrealized_plpc:+.2f}%",
+                }
+            )
+        return rows
+   
     def execute_order(
         self,
         *,
