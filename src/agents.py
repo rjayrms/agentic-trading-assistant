@@ -1,8 +1,8 @@
 from typing import List, Literal
 import ollama
+import json
 from pydantic import BaseModel, Field
-
-from src.config import LLM_TEMPERATURE, MODELS, SETTINGS
+from src.config import DATA_DIR, LLM_TEMPERATURE, MODELS, SETTINGS
 from src.data import MarketSnapshot
 
 
@@ -55,7 +55,25 @@ def run_analyst_agent(snapshot: MarketSnapshot) -> AnalystReport:
     user_prompt = f"Analyze this market snapshot:\n{snapshot.model_dump_json(indent=2)}"
     return _call_structured_llm(MODELS["analyst"], system_prompt, user_prompt, AnalystReport)
 
-
+def _load_active_strategy_context() -> str:
+    """Load learned parameters from data/best_strategy.json if available."""
+    strategy_file = DATA_DIR / "best_strategy.json"
+    if not strategy_file.exists():
+        return "No optimized strategy file found; use standard baseline indicator rules."
+    try:
+        data = json.loads(strategy_file.read_text(encoding="utf-8"))
+        params = data.get("params", {})
+        verified = data.get("out_of_sample_verified", False)
+        return (
+            f"Learned Strategy Config (Out-of-Sample Verified: {verified}): "
+            f"EMA Fast={params.get('ema_fast')}, EMA Slow={params.get('ema_slow')}, "
+            f"RSI Entry Window=[{params.get('rsi_entry_min')}, {params.get('rsi_entry_max')}], "
+            f"Min Volume Ratio={params.get('min_volume_ratio')}, "
+            f"ATR Stop Mult={params.get('atr_stop_mult')}, ATR TP Mult={params.get('atr_tp_mult')}."
+        )
+    except Exception:
+        return "Unable to parse best_strategy.json; use standard baseline indicator rules."
+    
 def run_strategist_agent(snapshot: MarketSnapshot, report: AnalystReport) -> TradeProposal:
     """Step 2: Generate a conservative BUY, SELL, or HOLD proposal with stop-loss and take-profit levels."""
     system_prompt = (
@@ -69,6 +87,7 @@ def run_strategist_agent(snapshot: MarketSnapshot, report: AnalystReport) -> Tra
         "5. Output valid JSON matching the schema."
     )
     user_prompt = (
+        f"Active Strategy Parameters:\n{_load_active_strategy_context()}\n\n"
         f"Market Snapshot:\n{snapshot.model_dump_json(indent=2)}\n\n"
         f"Analyst Report:\n{report.model_dump_json(indent=2)}"
     )
