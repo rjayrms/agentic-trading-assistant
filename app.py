@@ -68,11 +68,12 @@ with st.sidebar:
                 minutes=int(auto_interval),
                 id="auto_cycle",
                 replace_existing=True,
+                max_instances=1,
+                coalesce=True,
                 kwargs={"timeframe": timeframe},
             )
-
         st.caption(f"🟢 Auto-run active: scanning every `{auto_interval}m` on `{timeframe}` bars.")
-    else:
+
         if existing_job is not None:
             scheduler.remove_job("auto_cycle")
         st.caption("⚪ Auto-run paused (manual mode).")
