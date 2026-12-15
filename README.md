@@ -17,17 +17,18 @@ flowchart TD
 ```
 
 ## 🚀 Roadmap
-* [x] **Phase 1 (In Progress):** Config (`src/config.py`), multi-asset data/indicators (`src/data.py`), and SQLite audit ledger (`src/ledger.py`).
+* [x] **Phase 1:** Config (`src/config.py`), multi-asset data/indicators (`src/data.py`), and SQLite audit ledger (`src/ledger.py`).
 * [ ] **Phase 2:** Analyst & Strategist agents (`src/agents.py`) + deterministic risk guardrails (`src/risk.py`).
 * [ ] **Phase 3:** Alpaca paper execution (`src/broker.py`) & autonomous scheduler (`src/runner.py`).
 * [ ] **Phase 4:** Streamlit monitoring dashboard (`app.py`).
 
 ## ⚙️ Local Setup
 ```powershell
-git clone https://github.com
+git clone https://github.com/rjayrms/agentic-trading-assistant
 cd agentic-trading-assistant
 python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 python -m src.data
 ```
+
