@@ -6,9 +6,13 @@ A local-first, autonomous paper-trading and backtesting system for **US Equities
 
 ---
 
-## 🖥️ Dashboard Preview
+## 🖥️ Dashboard Previews
 
-![Agentic Multi-Asset Trading Dashboard](docs/ui_preview.png)
+### Live Paper Execution & Market Telemetry
+![Live Paper Execution & Market Telemetry](docs/ui_live_telemetry.png)
+
+### Strategy Optimizer & Backtest Lab
+![Strategy Optimizer & Backtest Lab](docs/ui_optimizer_lab.png)
 
 ---
 
