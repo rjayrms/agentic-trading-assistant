@@ -20,7 +20,6 @@ st.set_page_config(
 broker = BrokerAdapter()
 ledger = TradeLedger()
 
-# --- Sidebar: Runtime Controls & Guardrails ---
 with st.sidebar:
     st.header("⚙️ System & Safety Controls")
     mode_badge = "🟢 PAPER MODE" if SETTINGS.paper_mode else "🔴 LIVE MODE"
@@ -39,14 +38,13 @@ with st.sidebar:
     st.write(f"• **Symbol Cooldown:** `{DEFAULT_RISK_LIMITS.cooldown_minutes} min`")
 
     st.divider()
-    timeframe = st.selectbox("Candle Timeframe", options=["1h", "1d"], index=0)
+    timeframe = st.selectbox("Candle Timeframe", options=["5m", "15m", "30m", "1h", "1d"], index=3)
     if st.button("▶️ Run Autonomous Cycle Now", width="stretch", type="primary"):
-        with st.spinner("Scanning watchlist with gemma4:12b & evaluating risk guardrails..."):
+        with st.spinner(f"Scanning watchlist ({timeframe}) with gemma4:12b & evaluating risk..."):
             run_autonomous_cycle(timeframe=timeframe)
         st.success("Cycle complete! Audit ledger updated.")
         st.rerun()
 
-# --- Main Header & Portfolio Metrics ---
 st.title("📈 Agentic Multi-Asset Trading Assistant")
 st.caption(
     "Local-first autonomous trading dashboard for US equities and crypto powered by Ollama (gemma4:12b) "
@@ -66,7 +64,6 @@ tab_live, tab_optimizer = st.tabs(
     ["📡 Live Paper Execution & Telemetry", "🧬 Strategy Optimizer & Backtest Lab"]
 )
 with tab_live:
-    # --- Live Alpaca Open Positions Table ---
     st.subheader("💼 Live Open Positions (Alpaca Paper)")
     open_positions = broker.get_open_positions()
 
@@ -76,7 +73,6 @@ with tab_live:
         st.caption("No open positions currently held on your Alpaca Paper account.")
     else:
         st.dataframe(pd.DataFrame(open_positions), width="stretch", hide_index=True)
-
         close_col1, close_col2 = st.columns([2, 1])
         with close_col1:
             pos_to_close = st.selectbox(
@@ -94,13 +90,9 @@ with tab_live:
                 else:
                     st.error(res.message)
 
-
     st.divider()
-
-    # --- Visual Market & Agent Decision Charts ---
     st.subheader("📊 Visual Market Structure & Agent Trade Levels")
     logs = ledger.get_recent_logs(limit=50)
-
     chart_col1, chart_col2 = st.columns([2, 1])
 
     with chart_col1:
@@ -110,8 +102,8 @@ with tab_live:
             format_func=lambda a: f"{a.broker_symbol} ({a.asset_type})",
             key="live_asset_select",
         )
-
-        hist = yf.Ticker(selected_asset.data_symbol).history(period="14d", interval=timeframe, auto_adjust=True)
+        chart_period = "5d" if timeframe in ("5m", "15m") else ("14d" if timeframe in ("30m", "1h") else "6mo")
+        hist = yf.Ticker(selected_asset.data_symbol).history(period=chart_period, interval=timeframe, auto_adjust=True)
         if isinstance(hist.columns, pd.MultiIndex):
             hist.columns = hist.columns.get_level_values(0)
 
@@ -121,55 +113,20 @@ with tab_live:
             plot_df = hist.tail(60)
 
             fig = go.Figure()
-            fig.add_trace(
-                go.Candlestick(
-                    x=plot_df.index,
-                    open=plot_df["Open"],
-                    high=plot_df["High"],
-                    low=plot_df["Low"],
-                    close=plot_df["Close"],
-                    name="Price",
-                )
-            )
-            fig.add_trace(
-                go.Scatter(x=plot_df.index, y=plot_df["EMA_20"], mode="lines", name="EMA 20", line=dict(color="#00CC96", width=1.5))
-            )
-            fig.add_trace(
-                go.Scatter(x=plot_df.index, y=plot_df["EMA_50"], mode="lines", name="EMA 50", line=dict(color="#FFA15A", width=1.5))
-            )
+            fig.add_trace(go.Candlestick(x=plot_df.index, open=plot_df["Open"], high=plot_df["High"], low=plot_df["Low"], close=plot_df["Close"], name="Price"))
+            fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_20"], mode="lines", name="EMA 20", line=dict(color="#00CC96", width=1.5)))
+            fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_50"], mode="lines", name="EMA 50", line=dict(color="#FFA15A", width=1.5)))
 
-            # Overlay latest logged agent levels for this asset
             matching_logs = [r for r in logs if r["broker_symbol"] == selected_asset.broker_symbol and r["entry_price"] is not None]
             if matching_logs:
                 latest = matching_logs[0]
-                fig.add_hline(
-                    y=latest["entry_price"],
-                    line_dash="dot",
-                    line_color="#636EFA",
-                    annotation_text=f"Proposed Entry (${latest['entry_price']:,.2f})",
-                )
+                fig.add_hline(y=latest["entry_price"], line_dash="dot", line_color="#636EFA", annotation_text=f"Entry (${latest['entry_price']:,.2f})")
                 if latest["stop_loss_price"] is not None:
-                    fig.add_hline(
-                        y=latest["stop_loss_price"],
-                        line_dash="dash",
-                        line_color="#EF553B",
-                        annotation_text=f"Stop-Loss (${latest['stop_loss_price']:,.2f})",
-                    )
+                    fig.add_hline(y=latest["stop_loss_price"], line_dash="dash", line_color="#EF553B", annotation_text=f"SL (${latest['stop_loss_price']:,.2f})")
                 if latest["take_profit_price"] is not None:
-                    fig.add_hline(
-                        y=latest["take_profit_price"],
-                        line_dash="dash",
-                        line_color="#00CC96",
-                        annotation_text=f"Take-Profit (${latest['take_profit_price']:,.2f})",
-                    )
+                    fig.add_hline(y=latest["take_profit_price"], line_dash="dash", line_color="#00CC96", annotation_text=f"TP (${latest['take_profit_price']:,.2f})")
 
-            fig.update_layout(
-                height=420,
-                margin=dict(l=10, r=10, t=30, b=10),
-                xaxis_rangeslider_visible=False,
-                template="plotly_dark",
-                title=f"{selected_asset.broker_symbol} ({timeframe}) — Price, EMAs & Latest Agent Levels",
-            )
+            fig.update_layout(height=420, margin=dict(l=10, r=10, t=30, b=10), xaxis_rangeslider_visible=False, template="plotly_dark", title=f"{selected_asset.broker_symbol} ({timeframe})")
             st.plotly_chart(fig, width="stretch")
 
     with chart_col2:
@@ -178,87 +135,39 @@ with tab_live:
             df_chart = pd.DataFrame(logs)
             action_counts = df_chart["action"].value_counts().reset_index()
             action_counts.columns = ["Action", "Count"]
-            pie_fig = px.pie(
-                action_counts,
-                names="Action",
-                values="Count",
-                hole=0.45,
-                color="Action",
-                color_discrete_map={"BUY": "#00CC96", "SELL": "#EF553B", "HOLD": "#636EFA"},
-                template="plotly_dark",
-            )
+            pie_fig = px.pie(action_counts, names="Action", values="Count", hole=0.45, color="Action", color_discrete_map={"BUY": "#00CC96", "SELL": "#EF553B", "HOLD": "#636EFA"}, template="plotly_dark")
             pie_fig.update_layout(height=210, margin=dict(l=10, r=10, t=10, b=10))
             st.plotly_chart(pie_fig, width="stretch")
 
             conf_df = df_chart.dropna(subset=["confidence"]).head(12).iloc[::-1]
             if not conf_df.empty:
-                bar_fig = px.bar(
-                    conf_df,
-                    x="broker_symbol",
-                    y="confidence",
-                    color="action",
-                    color_discrete_map={"BUY": "#00CC96", "SELL": "#EF553B", "HOLD": "#636EFA"},
-                    range_y=[0, 1.0],
-                    template="plotly_dark",
-                    title="Recent Confidence Scores (0.65 Threshold)",
-                )
+                bar_fig = px.bar(conf_df, x="broker_symbol", y="confidence", color="action", color_discrete_map={"BUY": "#00CC96", "SELL": "#EF553B", "HOLD": "#636EFA"}, range_y=[0, 1.0], template="plotly_dark", title="Recent Confidence (0.65 Min)")
                 bar_fig.add_hline(y=0.65, line_dash="dash", line_color="yellow")
                 bar_fig.update_layout(height=210, margin=dict(l=10, r=10, t=35, b=10))
                 st.plotly_chart(bar_fig, width="stretch")
         else:
-            st.info("Run a cycle to populate agent decision charts.")
+            st.info("Run a cycle to populate charts.")
 
     st.divider()
-
-    # --- Audit Ledger & Decision Inspection ---
     st.subheader("📋 Autonomous Cycle Audit Log")
-
     if not logs:
-        st.info("No cycles logged yet. Click **Run Autonomous Cycle Now** in the sidebar to evaluate your watchlist.")
+        st.info("No cycles logged yet.")
     else:
         df = pd.DataFrame(logs)
-        display_cols = [
-            "id",
-            "logged_at_utc",
-            "broker_symbol",
-            "asset_type",
-            "timeframe",
-            "action",
-            "confidence",
-            "risk_approved",
-            "order_submitted",
-            "notional_usd",
-            "entry_price",
-            "stop_loss_price",
-            "take_profit_price",
-            "rejection_reason",
-        ]
+        display_cols = ["id", "logged_at_utc", "broker_symbol", "asset_type", "timeframe", "action", "confidence", "risk_approved", "order_submitted", "notional_usd", "entry_price", "stop_loss_price", "take_profit_price", "rejection_reason"]
         st.dataframe(df[display_cols], width="stretch", hide_index=True)
-
-        csv_data = df[display_cols].to_csv(index=False).encode("utf-8")
-        st.download_button(
-            label="⬇️ Export Audit Log (.csv)",
-            data=csv_data,
-            file_name="trading_audit_log.csv",
-            mime="text/csv",
-        )
+        st.download_button("⬇️ Export Audit Log (.csv)", data=df[display_cols].to_csv(index=False).encode("utf-8"), file_name="trading_audit_log.csv", mime="text/csv")
 
         st.subheader("🔍 Agent Rationale & Guardrail Details")
         for row in logs[:10]:
             badge = "✅ EXECUTED" if row["order_submitted"] else ("🟡 APPROVED" if row["risk_approved"] else "⛔ BLOCKED / HOLD")
             conf_str = f"{row['confidence']:.2f}" if row["confidence"] is not None else "N/A"
-            header = (
-                f"#{row['id']} | {row['broker_symbol']} ({row['timeframe']}) — "
-                f"{row['action']} (Conf: {conf_str}) | {badge}"
-            )
-            with st.expander(header):
+            with st.expander(f"#{row['id']} | {row['broker_symbol']} ({row['timeframe']}) — {row['action']} (Conf: {conf_str}) | {badge}"):
                 st.markdown(f"**Candle Timestamp (UTC):** `{row['candle_timestamp_utc']}`")
-
                 entry_str = f"${row['entry_price']:,.2f}" if row["entry_price"] is not None else "N/A"
                 sl_str = f"${row['stop_loss_price']:,.2f}" if row["stop_loss_price"] is not None else "N/A"
                 tp_str = f"${row['take_profit_price']:,.2f}" if row["take_profit_price"] is not None else "N/A"
                 st.markdown(f"**Levels:** Entry `{entry_str}` | Stop-Loss `{sl_str}` | Take-Profit `{tp_str}`")
-
                 if row["rejection_reason"]:
                     st.warning(f"**Guardrail Note:** {row['rejection_reason']}")
                 if row["broker_order_id"]:
@@ -266,39 +175,24 @@ with tab_live:
                 st.markdown(f"**Strategist Rationale:** {row['rationale']}")
 with tab_optimizer:
     st.subheader("🧬 Self-Improving Strategy Optimizer (`data/best_strategy.json`)")
-    st.caption(
-        "Evaluates candidate StrategyParams across a 70% Train / 30% Out-of-Sample Validation split "
-        "(with 0.20% round-trip fee/slippage drag) and persists verified rules for the Strategist agent."
-    )
+    st.caption("Evaluates candidate StrategyParams across a 70% Train / 30% Out-of-Sample Validation split (with 0.20% round-trip fee/slippage drag) and persists verified rules.")
 
     with st.container(border=True):
         st.markdown("**🚀 Launch New Backtest Optimization Run**")
         opt_col1, opt_col2, opt_col3, opt_col4 = st.columns(4)
 
         with opt_col1:
-            opt_asset = st.selectbox(
-                "Target Asset",
-                options=DEFAULT_WATCHLIST,
-                format_func=lambda a: f"{a.data_symbol} ({a.asset_type})",
-                key="opt_asset_select",
-            )
+            opt_asset = st.selectbox("Target Asset", options=DEFAULT_WATCHLIST, format_func=lambda a: f"{a.data_symbol} ({a.asset_type})", key="opt_asset_select")
         with opt_col2:
-            opt_period = st.selectbox("Lookback Period", options=["6mo", "1y", "2y"], index=1)
+            opt_period = st.selectbox("Lookback Period", options=["60d", "6mo", "1y", "2y"], index=2)
         with opt_col3:
-            opt_interval = st.selectbox("Bar Interval", options=["1h", "1d"], index=0)
+            opt_interval = st.selectbox("Bar Interval", options=["5m", "15m", "30m", "1h", "1d"], index=3)
         with opt_col4:
             opt_iters = st.number_input("Max Iterations", min_value=3, max_value=25, value=10, step=1)
 
         if st.button("🔬 Run LLM Strategy Optimization Loop", type="primary"):
-            with st.spinner(
-                f"Running {opt_iters}-iteration optimization on {opt_asset.data_symbol} ({opt_period} @ {opt_interval})..."
-            ):
-                run_self_improvement_loop(
-                    symbol=opt_asset.data_symbol,
-                    period=opt_period,
-                    interval=opt_interval,
-                    max_iterations=int(opt_iters),
-                )
+            with st.spinner(f"Running {opt_iters}-iteration optimization on {opt_asset.data_symbol} ({opt_period} @ {opt_interval})..."):
+                run_self_improvement_loop(symbol=opt_asset.data_symbol, period=opt_period, interval=opt_interval, max_iterations=int(opt_iters))
             st.success(f"Optimization complete! Updated `{BEST_STRATEGY_PATH.name}`.")
             st.rerun()
 
@@ -309,11 +203,7 @@ with tab_optimizer:
     else:
         strategy_data = json.loads(BEST_STRATEGY_PATH.read_text(encoding="utf-8"))
         verified = strategy_data.get("out_of_sample_verified", False)
-        status_pill = (
-            "✅ VERIFIED PROFITABLE (In-Sample & Out-of-Sample)"
-            if verified
-            else "⚠️ IN-SAMPLE ONLY (Out-of-Sample Unverified — Caution Advised)"
-        )
+        status_pill = "✅ VERIFIED PROFITABLE (In-Sample & Out-of-Sample)" if verified else "⚠️ IN-SAMPLE ONLY (Out-of-Sample Unverified — Caution Advised)"
 
         st.markdown(f"### Active Saved Configuration: `{strategy_data.get('symbol')}` ({strategy_data.get('timeframe')})")
         st.markdown(f"**Validation Status:** {status_pill}  |  **Updated:** `{strategy_data.get('updated_at_utc')}`")
@@ -322,28 +212,10 @@ with tab_optimizer:
         val_m = strategy_data.get("validation_metrics", {})
         params = strategy_data.get("params", {})
 
-        comp_df = pd.DataFrame(
-            [
-                {
-                    "Split": "70% In-Sample (Train)",
-                    "Total Trades": train_m.get("total_trades"),
-                    "Win Rate (%)": train_m.get("win_rate_pct"),
-                    "Net Return (%)": train_m.get("net_return_pct"),
-                    "Profit Factor": train_m.get("profit_factor"),
-                    "Max Drawdown (%)": train_m.get("max_drawdown_pct"),
-                    "Sharpe Estimate": train_m.get("sharpe_estimate"),
-                },
-                {
-                    "Split": "30% Out-of-Sample (Validation)",
-                    "Total Trades": val_m.get("total_trades"),
-                    "Win Rate (%)": val_m.get("win_rate_pct"),
-                    "Net Return (%)": val_m.get("net_return_pct"),
-                    "Profit Factor": val_m.get("profit_factor"),
-                    "Max Drawdown (%)": val_m.get("max_drawdown_pct"),
-                    "Sharpe Estimate": val_m.get("sharpe_estimate"),
-                },
-            ]
-        )
+        comp_df = pd.DataFrame([
+            {"Split": "70% In-Sample (Train)", "Total Trades": train_m.get("total_trades"), "Win Rate (%)": train_m.get("win_rate_pct"), "Net Return (%)": train_m.get("net_return_pct"), "Profit Factor": train_m.get("profit_factor"), "Max Drawdown (%)": train_m.get("max_drawdown_pct"), "Sharpe Estimate": train_m.get("sharpe_estimate")},
+            {"Split": "30% Out-of-Sample (Validation)", "Total Trades": val_m.get("total_trades"), "Win Rate (%)": val_m.get("win_rate_pct"), "Net Return (%)": val_m.get("net_return_pct"), "Profit Factor": val_m.get("profit_factor"), "Max Drawdown (%)": val_m.get("max_drawdown_pct"), "Sharpe Estimate": val_m.get("sharpe_estimate")},
+        ])
         st.dataframe(comp_df, width="stretch", hide_index=True)
 
         p_col1, p_col2 = st.columns(2)
@@ -357,7 +229,6 @@ with tab_optimizer:
                 {"Parameter": "ATR Take-Profit Multiplier", "Value": f"{params.get('atr_tp_mult')}x"},
             ]
             st.dataframe(pd.DataFrame(param_rows), width="stretch", hide_index=True)
-
         with p_col2:
             st.markdown("**🧠 LLM Researcher Rationale**")
             st.info(params.get("rationale", "No rationale recorded."))

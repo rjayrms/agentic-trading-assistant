@@ -25,12 +25,12 @@ def process_single_asset(
         print(f"  -> Skipped: US stock market is currently closed for {asset.broker_symbol}.")
         return
 
-    # 2. Fetch latest market data and indicators
+    # 2. Fetch latest market data and indicators (period=None auto-resolves valid lookback for 5m/15m/30m/1h/1d)
     try:
         snapshot = fetch_market_snapshot(
             symbol=asset.data_symbol,
             asset_type=asset.asset_type,
-            period="60d",
+            period=None,
             interval=timeframe,
         )
     except Exception as exc:
@@ -110,7 +110,7 @@ def run_autonomous_cycle(timeframe: str = "1h") -> None:
     print("=" * 65)
     print(
         f"AUTONOMOUS CYCLE START | Mode: {'PAPER' if SETTINGS.paper_mode else 'LIVE'} "
-        f"| Enabled: {SETTINGS.autonomous_enabled}"
+        f"| Enabled: {SETTINGS.autonomous_enabled} | Timeframe: {timeframe}"
     )
     print("=" * 65)
 
@@ -119,7 +119,7 @@ def run_autonomous_cycle(timeframe: str = "1h") -> None:
 
     for asset in DEFAULT_WATCHLIST:
         process_single_asset(asset=asset, broker=broker, ledger=ledger, timeframe=timeframe)
-        time.sleep(0.5)  # Brief pause between symbols
+        time.sleep(0.5)
 
     print("\nCycle complete. Audit records saved to SQLite ledger.")
 
@@ -132,7 +132,7 @@ def start_scheduler(interval_minutes: int = 60, timeframe: str = "1h") -> None:
         trigger="interval",
         minutes=interval_minutes,
         kwargs={"timeframe": timeframe},
-        next_run_time=datetime.now(timezone.utc),  # Run immediately on startup, then every N minutes
+        next_run_time=datetime.now(timezone.utc),
     )
     print(f"Autonomous scheduler started (scanning every {interval_minutes}m on {timeframe} bars). Press Ctrl+C to stop.")
     try:
@@ -145,7 +145,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Autonomous Multi-Asset Trading Runner")
     parser.add_argument("--loop", action="store_true", help="Run continuously on a scheduled interval")
     parser.add_argument("--interval", type=int, default=60, help="Polling interval in minutes for --loop mode")
-    parser.add_argument("--timeframe", type=str, default="1h", help="Candle timeframe (e.g., 1h, 1d)")
+    parser.add_argument("--timeframe", type=str, default="1h", help="Candle timeframe (e.g., 5m, 15m, 30m, 1h, 1d)")
     args = parser.parse_args()
 
     if args.loop:

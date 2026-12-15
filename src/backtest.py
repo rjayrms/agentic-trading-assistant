@@ -142,12 +142,21 @@ def run_backtest(
         sharpe_estimate=round(sharpe, 2),
     )
 
+SUB_HOURLY_INTERVALS = {"1m", "2m", "5m", "15m", "30m"}
+
 def load_train_val_data(symbol: str, period: str = "1y", interval: str = "1h") -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Fetch historical bars and split 70% Train / 30% Out-of-Sample Validation."""
-    df = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True)
+    """Fetch historical bars (clamping sub-hourly intervals to yfinance's 60d max) and split 70/30."""
+    effective_period = period
+    if interval in SUB_HOURLY_INTERVALS and period in {"6mo", "1y", "2y", "5y", "max"}:
+        effective_period = "60d"
+
+    df = yf.Ticker(symbol).history(period=effective_period, interval=interval, auto_adjust=True)
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df.dropna(subset=["Close", "High", "Low"])
+    if len(df) < 100:
+        raise ValueError(f"Insufficient bars returned for {symbol} ({effective_period} @ {interval}): got {len(df)}.")
+
     split_idx = int(len(df) * 0.70)
     return df.iloc[:split_idx], df.iloc[split_idx:]
 
