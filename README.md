@@ -54,6 +54,8 @@ flowchart TD
     K -.-> C
 ```
 
+* 📖 **[Engineering Notes & Design Decisions](docs/ENGINEERING_NOTES.md)** — Deep dive into deterministic risk guardrails, LLM schema clamping, fee-adjusted backtesting, and out-of-sample validation.
+
 ---
 
 ## 📊 Backtest & Optimization Benchmarks

@@ -1,0 +1,34 @@
+🧠 Engineering Notes & Design Decisions
+
+This document outlines the architectural trade-offs, failure modes encountered during development, and deterministic safeguards built into the Agentic Multi-Asset Trading Assistant.
+
+1. Separating Probabilistic LLM Reasoning from Deterministic Risk Guardrails
+
+• Problem: Large Language Models excel at synthesizing multi-indicator context into structured hypotheses, but they should never be trusted to enforce hard capital preservation rules, calculate position sizes, or verify portfolio state. During live testing, gemma4:12b proposed a high-confidence SELL order (0.82) on SPY when no long position was held—which would have opened an unintended short position if sent directly to a broker.
+• Design Solution: The LLM layer (src/agents.py) is strictly restricted to outputting a Pydantic-validated TradeProposal (BUY, SELL, or HOLD) with temperature=0.0. Every proposal passes through evaluate_trade_risk() in src/risk.py, which enforces hard Python invariants before order routing:
+	• Long-Only Exit Enforcement: Rejects SELL signals unless the ticker exists in AccountState.held_symbols.
+	• Position Sizing & Concurrency Caps: Hard-caps single-trade allocation at 5% of portfolio equity and blocks new entries when open_positions_count >= 3.
+	• Risk/Reward & Stop-Loss Floors: Automatically rejects setups with a Risk/Reward ratio below 1.5x and clamps stop-loss distances to a 3% maximum floor.
+	• Daily Drawdown Kill-Switch: Halts all new trade approvals if intraday equity drawdown reaches -2.0%.
+
+2. Resolving LLM Parameter Overshoot in the Self-Improvement Loop
+
+• Problem: During Phase 5 optimization runs (src/optimizer.py), gemma4:12b correctly diagnosed that tight take-profit targets on hourly crypto bars were losing to fee drag, and repeatedly attempted to set atr_tp_mult between 6.5 and 7.5. Because the initial Pydantic schema enforced le=6.0, iterations 4 through 12 repeatedly threw ValidationError exceptions without recording feedback into the optimization history.
+• Design Solution:
+	1. Expanded Parameter Bounds: Widened atr_tp_mult to [1.0, 12.0] and atr_stop_mult to [0.5, 6.0] in StrategyParams to accommodate multi-day trend swings on 1h bars.
+	2. Deterministic Pre-Validation Clamping: Added range clamping (max/min) and relational invariant checks (ema_slow >= ema_fast + 15, rsi_entry_max >= rsi_entry_min + 10) on the raw JSON dictionary before StrategyParams.model_validate() executes. This eliminated validation stalls and allowed all 12 optimization iterations to complete cleanly.
+
+3. Accounting for Fee Drag & Overfitting in Historical Backtests
+
+• Problem: A naive backtest without realistic friction can make high-frequency hourly strategies look profitable on paper while losing money in live execution. On 1h BTC-USD data, the baseline strategy executed 141 trades and lost -1.20% (0.75 Profit Factor) largely due to round-trip fee and slippage drag.
+• Design Solution:
+	• Realistic Transaction Costs: Embedded a 0.10% per-side (0.20% round-trip) fee and slippage penalty directly into run_backtest() (src/backtest.py).
+	• Strict 70/30 Train vs. Out-of-Sample Validation Split: The optimizer scores candidates exclusively on the 70% Train window—where gemma4:12b reduced trade frequency from 141 to 21 high-conviction trades and improved Train return to +0.88% (1.59 Profit Factor)—and evaluates the winning configuration on the unseen 30% holdout window (-0.35%).
+	• Explicit Verification Flagging: Rather than hiding holdout drawdown, data/best_strategy.json persists "out_of_sample_verified": false whenever validation returns remain negative, giving downstream agents and operators full transparency into regime sensitivity.
+
+4. Asset-Agnostic Broker Normalization & Idempotent State Tracking
+
+• Problem: US equities and cryptocurrencies differ in ticker conventions (BTC-USD vs. BTC/USD), trading schedules (US market hours vs. 24/7), fractional precision, and supported bracket order legs. Additionally, scheduled polling loops (APScheduler) risk submitting duplicate orders if restarted within the same candle interval.
+• Design Solution:
+	• Unified Broker Adapter (src/broker.py): Normalizes asset metadata in src/config.py, checks US market hours via Alpaca's get_clock() only for equities, routes OrderClass.BRACKET orders (with server-side stop-loss and take-profit legs) for stocks, routes GTC market orders for crypto, and degrades gracefully to local_dry_run mode when API keys are absent.
+	• SQLite Candle Deduplication (src/ledger.py): Enforces a UNIQUE(broker_symbol, timeframe, candle_timestamp_utc) constraint alongside a configurable 60-minute symbol cooldown, guaranteeing idempotent execution across restarts and full .csv auditability.
