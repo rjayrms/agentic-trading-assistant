@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List
 import ollama
 from pydantic import BaseModel
 
@@ -16,6 +16,45 @@ class OptimizationAttempt(BaseModel):
     train_metrics: BacktestMetrics
     val_metrics: BacktestMetrics
     accepted: bool
+
+def load_all_strategies(save_path: Path = BEST_STRATEGY_PATH) -> Dict[str, Any]:
+    """Load per-symbol strategy store (migrating legacy single-symbol schema automatically)."""
+    if not save_path.exists():
+        return {"strategies": {}}
+
+    raw = json.loads(save_path.read_text(encoding="utf-8"))
+    if "strategies" in raw and isinstance(raw["strategies"], dict):
+        return raw
+
+    # Migrate legacy single-symbol format into per-symbol dictionary
+    legacy_sym = raw.get("symbol")
+    if legacy_sym:
+        raw.setdefault("notes", "")
+        migrated = {"strategies": {legacy_sym: raw}}
+        save_path.write_text(json.dumps(migrated, indent=2), encoding="utf-8")
+        return migrated
+
+    return {"strategies": {}}
+
+def update_strategy_notes(symbol: str, notes: str, save_path: Path = BEST_STRATEGY_PATH) -> None:
+    """Save human operator strategy notes for a specific symbol profile."""
+    store = load_all_strategies(save_path)
+    strategies = store.setdefault("strategies", {})
+    if symbol in strategies:
+        strategies[symbol]["notes"] = notes
+        strategies[symbol]["notes_updated_at_utc"] = datetime.now(timezone.utc).isoformat()
+    else:
+        strategies[symbol] = {
+            "symbol": symbol,
+            "timeframe": "1h",
+            "out_of_sample_verified": False,
+            "notes": notes,
+            "notes_updated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "params": StrategyParams().model_dump(),
+            "train_metrics": {},
+            "validation_metrics": {},
+        }
+    save_path.write_text(json.dumps(store, indent=2), encoding="utf-8")
 
 def _propose_next_params(
     symbol: str,
@@ -71,7 +110,6 @@ def _propose_next_params(
 
     raw = json.loads(response["message"]["content"])
 
-    # Auto-clamp numeric values to schema bounds so minor overshoots never crash an iteration
     raw["ema_fast"] = max(5, min(60, int(raw.get("ema_fast", 20))))
     raw["ema_slow"] = max(20, min(200, int(raw.get("ema_slow", 50))))
     raw["rsi_entry_min"] = max(20.0, min(65.0, float(raw.get("rsi_entry_min", 45.0))))
@@ -82,7 +120,6 @@ def _propose_next_params(
 
     candidate = StrategyParams.model_validate(raw)
 
-    # Enforce relational invariants
     if candidate.ema_fast >= candidate.ema_slow - 5:
         candidate.ema_slow = min(200, candidate.ema_fast + 15)
     if candidate.rsi_entry_min >= candidate.rsi_entry_max - 5:
@@ -93,7 +130,7 @@ def _propose_next_params(
 def _score_metrics(m: BacktestMetrics) -> float:
     """Composite objective prioritizing positive return, Sharpe, and statistical sample size."""
     if m.total_trades < 12:
-        return -999.0  # Penalize trivial sample sizes
+        return -999.0
     return (m.net_return_pct * 2.0) + m.sharpe_estimate + ((m.profit_factor - 1.0) * 3.0)
 
 def run_self_improvement_loop(
@@ -103,7 +140,7 @@ def run_self_improvement_loop(
     max_iterations: int = 12,
     save_path: Path = BEST_STRATEGY_PATH,
 ) -> OptimizationAttempt:
-    """Iteratively test and refine StrategyParams until profitable on Train & Out-of-Sample Validation."""
+    """Iteratively test and refine StrategyParams and save to that symbol's profile."""
     print(f"=== Starting Self-Improving Strategy Loop for {symbol} ({period} @ {interval}) ===")
     train_df, val_df = load_train_val_data(symbol, period=period, interval=interval)
 
@@ -138,7 +175,6 @@ def run_self_improvement_loop(
         val_res = run_backtest(val_df, symbol, candidate, split="validation")
         score = _score_metrics(train_res)
 
-        # Accept only if Train score improves over current best
         accepted = score > best_score
         if accepted:
             best_params = candidate
@@ -163,7 +199,6 @@ def run_self_improvement_loop(
             f"| Note: {candidate.rationale[:75]}..."
         )
 
-        # Early stop if BOTH Train and unseen Validation achieve positive return & profit factor > 1.15
         if (
             best_train.net_return_pct > 0
             and best_train.profit_factor >= 1.15
@@ -175,18 +210,22 @@ def run_self_improvement_loop(
 
     winning_attempt = next(h for h in reversed(history) if h.accepted)
 
-    # Save best parameters to disk so live/paper agents can load them
-    payload = {
+    # Preserve existing per-symbol strategies and human notes
+    store = load_all_strategies(save_path)
+    existing_notes = store.get("strategies", {}).get(symbol, {}).get("notes", "")
+
+    store.setdefault("strategies", {})[symbol] = {
         "updated_at_utc": datetime.now(timezone.utc).isoformat(),
         "symbol": symbol,
         "timeframe": interval,
         "out_of_sample_verified": bool(best_val.net_return_pct > 0 and best_val.profit_factor > 1.0),
+        "notes": existing_notes,
         "params": best_params.model_dump(),
         "train_metrics": best_train.model_dump(),
         "validation_metrics": best_val.model_dump(),
     }
-    save_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    print(f"\nSaved best strategy configuration to {save_path}")
+    save_path.write_text(json.dumps(store, indent=2), encoding="utf-8")
+    print(f"\nSaved per-symbol strategy profile for '{symbol}' to {save_path}")
     return winning_attempt
 
 if __name__ == "__main__":

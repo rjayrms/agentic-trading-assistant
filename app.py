@@ -1,14 +1,19 @@
-import json
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
+from apscheduler.schedulers.background import BackgroundScheduler
 
 from src.broker import BrokerAdapter
 from src.config import DEFAULT_RISK_LIMITS, DEFAULT_WATCHLIST, MODELS, SETTINGS
 from src.ledger import TradeLedger
-from src.optimizer import BEST_STRATEGY_PATH, run_self_improvement_loop
+from src.optimizer import (
+    BEST_STRATEGY_PATH,
+    load_all_strategies,
+    run_self_improvement_loop,
+    update_strategy_notes,
+)
 from src.runner import run_autonomous_cycle
 
 st.set_page_config(
@@ -17,9 +22,18 @@ st.set_page_config(
     layout="wide",
 )
 
+@st.cache_resource
+def get_background_scheduler() -> BackgroundScheduler:
+    """Singleton background scheduler that persists cleanly across Streamlit reruns."""
+    sched = BackgroundScheduler(timezone="UTC")
+    sched.start()
+    return sched
+
+scheduler = get_background_scheduler()
 broker = BrokerAdapter()
 ledger = TradeLedger()
 
+# --- Sidebar: Runtime Controls & Guardrails ---
 with st.sidebar:
     st.header("⚙️ System & Safety Controls")
     mode_badge = "🟢 PAPER MODE" if SETTINGS.paper_mode else "🔴 LIVE MODE"
@@ -38,13 +52,38 @@ with st.sidebar:
     st.write(f"• **Symbol Cooldown:** `{DEFAULT_RISK_LIMITS.cooldown_minutes} min`")
 
     st.divider()
+    st.subheader("⏱️ Execution & Auto-Run")
     timeframe = st.selectbox("Candle Timeframe", options=["5m", "15m", "30m", "1h", "1d"], index=3)
+
+    auto_enabled = st.toggle("🔄 Enable Background Auto-Run", value=(scheduler.get_job("auto_cycle") is not None))
+    auto_interval = st.number_input("Auto-Run Interval (min)", min_value=5, max_value=1440, value=60, step=5)
+
+    existing_job = scheduler.get_job("auto_cycle")
+    if auto_enabled:
+        existing_interval = int(existing_job.trigger.interval.total_seconds() // 60) if existing_job else None
+        if existing_job is None or existing_job.kwargs.get("timeframe") != timeframe or existing_interval != int(auto_interval):
+            scheduler.add_job(
+                run_autonomous_cycle,
+                trigger="interval",
+                minutes=int(auto_interval),
+                id="auto_cycle",
+                replace_existing=True,
+                kwargs={"timeframe": timeframe},
+            )
+
+        st.caption(f"🟢 Auto-run active: scanning every `{auto_interval}m` on `{timeframe}` bars.")
+    else:
+        if existing_job is not None:
+            scheduler.remove_job("auto_cycle")
+        st.caption("⚪ Auto-run paused (manual mode).")
+
     if st.button("▶️ Run Autonomous Cycle Now", width="stretch", type="primary"):
         with st.spinner(f"Scanning watchlist ({timeframe}) with gemma4:12b & evaluating risk..."):
             run_autonomous_cycle(timeframe=timeframe)
         st.success("Cycle complete! Audit ledger updated.")
         st.rerun()
 
+# --- Main Header & Portfolio Metrics ---
 st.title("📈 Agentic Multi-Asset Trading Assistant")
 st.caption(
     "Local-first autonomous trading dashboard for US equities and crypto powered by Ollama (gemma4:12b) "
@@ -174,11 +213,11 @@ with tab_live:
                     st.success(f"**Broker Order ID:** `{row['broker_order_id']}`")
                 st.markdown(f"**Strategist Rationale:** {row['rationale']}")
 with tab_optimizer:
-    st.subheader("🧬 Self-Improving Strategy Optimizer (`data/best_strategy.json`)")
-    st.caption("Evaluates candidate StrategyParams across a 70% Train / 30% Out-of-Sample Validation split (with 0.20% round-trip fee/slippage drag) and persists verified rules.")
+    st.subheader("🧬 Per-Symbol Strategy Optimizer & Notes (`data/best_strategy.json`)")
+    st.caption("Each asset maintains its own learned parameters, validation status, and human operator notes injected into the Strategist prompt.")
 
     with st.container(border=True):
-        st.markdown("**🚀 Launch New Backtest Optimization Run**")
+        st.markdown("**🚀 Launch Backtest Optimization for a Symbol**")
         opt_col1, opt_col2, opt_col3, opt_col4 = st.columns(4)
 
         with opt_col1:
@@ -191,32 +230,39 @@ with tab_optimizer:
             opt_iters = st.number_input("Max Iterations", min_value=3, max_value=25, value=10, step=1)
 
         if st.button("🔬 Run LLM Strategy Optimization Loop", type="primary"):
-            with st.spinner(f"Running {opt_iters}-iteration optimization on {opt_asset.data_symbol} ({opt_period} @ {opt_interval})..."):
+            with st.spinner(f"Optimizing {opt_asset.data_symbol} ({opt_period} @ {opt_interval})..."):
                 run_self_improvement_loop(symbol=opt_asset.data_symbol, period=opt_period, interval=opt_interval, max_iterations=int(opt_iters))
-            st.success(f"Optimization complete! Updated `{BEST_STRATEGY_PATH.name}`.")
+            st.success(f"Updated strategy profile for `{opt_asset.data_symbol}`!")
             st.rerun()
 
     st.divider()
 
-    if not BEST_STRATEGY_PATH.exists():
-        st.info("No `data/best_strategy.json` file found yet. Run an optimization loop above to generate one.")
+    store = load_all_strategies(BEST_STRATEGY_PATH)
+    strategies = store.get("strategies", {})
+    watchlist_symbols = [a.data_symbol for a in DEFAULT_WATCHLIST]
+    available_symbols = list(dict.fromkeys(watchlist_symbols + list(strategies.keys())))
+
+    view_sym = st.selectbox("Select Symbol Profile to Inspect & Annotate", options=available_symbols, key="view_profile_sym")
+    entry = strategies.get(view_sym)
+
+    if not entry:
+        st.info(f"No optimization run saved yet for `{view_sym}`. You can still add operator Strategy Notes below or run an optimization above.")
     else:
-        strategy_data = json.loads(BEST_STRATEGY_PATH.read_text(encoding="utf-8"))
-        verified = strategy_data.get("out_of_sample_verified", False)
+        verified = entry.get("out_of_sample_verified", False)
         status_pill = "✅ VERIFIED PROFITABLE (In-Sample & Out-of-Sample)" if verified else "⚠️ IN-SAMPLE ONLY (Out-of-Sample Unverified — Caution Advised)"
+        st.markdown(f"### Saved Profile: `{view_sym}` ({entry.get('timeframe', '1h')})")
+        st.markdown(f"**Validation Status:** {status_pill}  |  **Updated:** `{entry.get('updated_at_utc', 'N/A')}`")
 
-        st.markdown(f"### Active Saved Configuration: `{strategy_data.get('symbol')}` ({strategy_data.get('timeframe')})")
-        st.markdown(f"**Validation Status:** {status_pill}  |  **Updated:** `{strategy_data.get('updated_at_utc')}`")
+        train_m = entry.get("train_metrics", {})
+        val_m = entry.get("validation_metrics", {})
+        params = entry.get("params", {})
 
-        train_m = strategy_data.get("train_metrics", {})
-        val_m = strategy_data.get("validation_metrics", {})
-        params = strategy_data.get("params", {})
-
-        comp_df = pd.DataFrame([
-            {"Split": "70% In-Sample (Train)", "Total Trades": train_m.get("total_trades"), "Win Rate (%)": train_m.get("win_rate_pct"), "Net Return (%)": train_m.get("net_return_pct"), "Profit Factor": train_m.get("profit_factor"), "Max Drawdown (%)": train_m.get("max_drawdown_pct"), "Sharpe Estimate": train_m.get("sharpe_estimate")},
-            {"Split": "30% Out-of-Sample (Validation)", "Total Trades": val_m.get("total_trades"), "Win Rate (%)": val_m.get("win_rate_pct"), "Net Return (%)": val_m.get("net_return_pct"), "Profit Factor": val_m.get("profit_factor"), "Max Drawdown (%)": val_m.get("max_drawdown_pct"), "Sharpe Estimate": val_m.get("sharpe_estimate")},
-        ])
-        st.dataframe(comp_df, width="stretch", hide_index=True)
+        if train_m:
+            comp_df = pd.DataFrame([
+                {"Split": "70% In-Sample (Train)", "Total Trades": train_m.get("total_trades"), "Win Rate (%)": train_m.get("win_rate_pct"), "Net Return (%)": train_m.get("net_return_pct"), "Profit Factor": train_m.get("profit_factor"), "Max Drawdown (%)": train_m.get("max_drawdown_pct"), "Sharpe Estimate": train_m.get("sharpe_estimate")},
+                {"Split": "30% Out-of-Sample (Validation)", "Total Trades": val_m.get("total_trades"), "Win Rate (%)": val_m.get("win_rate_pct"), "Net Return (%)": val_m.get("net_return_pct"), "Profit Factor": val_m.get("profit_factor"), "Max Drawdown (%)": val_m.get("max_drawdown_pct"), "Sharpe Estimate": val_m.get("sharpe_estimate")},
+            ])
+            st.dataframe(comp_df, width="stretch", hide_index=True)
 
         p_col1, p_col2 = st.columns(2)
         with p_col1:
@@ -232,3 +278,17 @@ with tab_optimizer:
         with p_col2:
             st.markdown("**🧠 LLM Researcher Rationale**")
             st.info(params.get("rationale", "No rationale recorded."))
+
+    st.markdown(f"**📝 Operator Strategy Notes for `{view_sym}`** *(Injected directly into Strategist LLM prompt)*")
+    current_notes = entry.get("notes", "") if entry else ""
+    updated_notes = st.text_area(
+        "Strategy Notes",
+        value=current_notes,
+        placeholder="e.g., Avoid long entries ahead of FOMC/earnings; require strong volume confirmation above 1.4x.",
+        label_visibility="collapsed",
+        key=f"notes_input_{view_sym}",
+    )
+    if st.button(f"💾 Save Strategy Notes for {view_sym}"):
+        update_strategy_notes(view_sym, updated_notes)
+        st.success(f"Saved Strategy Notes for `{view_sym}`!")
+        st.rerun()
