@@ -37,6 +37,7 @@ This project addresses all three constraints with a **local-first, multi-agent p
 * **Idempotent SQLite Audit Ledger (`src/ledger.py`):** Tracks every evaluated candle (`UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)`) so scheduled restarts never double-trade and every decision is exportable to `.csv`.
 * **Self-Improving Backtest Optimizer (`src/backtest.py`, `src/optimizer.py`):** Evaluates candidate `StrategyParams` across a strict **70% Train / 30% Out-of-Sample Validation** split (accounting for `0.20%` round-trip fee/slippage drag) and saves verified configurations to `data/best_strategy.json`.
 * **Interactive Streamlit Control & Telemetry UI (`app.py`):** Displays live portfolio KPIs, active Alpaca paper positions, Plotly candlestick + EMA + agent trade-level overlays, confidence distributions, and expandable rationale cards.
+* **Two-Tab Streamlit Control & Optimizer UI (`app.py`):** Combines a **Live Paper Execution & Telemetry** view (live Alpaca positions, unrealized P&L, Plotly candlestick + EMA + trade-level overlays, and `.csv` audit exports) with an interactive **Strategy Optimizer & Backtest Lab** to inspect `best_strategy.json` and launch new optimization runs from the browser.
 
 ---
 
