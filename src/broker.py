@@ -91,11 +91,14 @@ class BrokerAdapter:
             unrealized_pl = float(pos.unrealized_pl)
             unrealized_plpc = float(pos.unrealized_plpc) * 100
 
+            asset_label = getattr(pos.asset_class, "value", str(pos.asset_class)).upper()
+            side_label = getattr(pos.side, "value", str(pos.side)).upper()
+
             rows.append(
                 {
                     "Symbol": pos.symbol,
-                    "Asset Class": str(pos.asset_class),
-                    "Side": str(pos.side),
+                    "Asset Class": asset_label,
+                    "Side": side_label,
                     "Qty": round(qty, 6),
                     "Avg Entry": f"${avg_entry:,.2f}",
                     "Current Price": f"${current_price:,.2f}",
@@ -105,7 +108,33 @@ class BrokerAdapter:
                 }
             )
         return rows
-   
+
+    def close_position(self, symbol: str) -> ExecutionResult:
+        """Manually flatten an open position by symbol via Alpaca."""
+        if self.client is None:
+            return ExecutionResult(
+                submitted=False,
+                mode="local_dry_run",
+                status="SKIPPED",
+                message=f"[DRY-RUN] Simulated close for {symbol}.",
+            )
+        try:
+            order = self.client.close_position(symbol)
+            return ExecutionResult(
+                submitted=True,
+                mode=self.mode_label,
+                broker_order_id=str(order.id),
+                status=str(order.status),
+                message=f"Submitted close order for {symbol}.",
+            )
+        except Exception as exc:
+            return ExecutionResult(
+                submitted=False,
+                mode=self.mode_label,
+                status="ERROR",
+                message=f"Failed to close {symbol}: {exc}",
+            )
+
     def execute_order(
         self,
         *,

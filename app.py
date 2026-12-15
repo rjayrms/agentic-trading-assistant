@@ -77,6 +77,24 @@ with tab_live:
     else:
         st.dataframe(pd.DataFrame(open_positions), width="stretch", hide_index=True)
 
+        close_col1, close_col2 = st.columns([2, 1])
+        with close_col1:
+            pos_to_close = st.selectbox(
+                "Select Position to Flatten",
+                options=[p["Symbol"] for p in open_positions],
+                label_visibility="collapsed",
+                key="close_pos_select",
+            )
+        with close_col2:
+            if st.button(f"🛑 Close {pos_to_close}", width="stretch"):
+                res = broker.close_position(pos_to_close)
+                if res.submitted:
+                    st.success(res.message)
+                    st.rerun()
+                else:
+                    st.error(res.message)
+
+
     st.divider()
 
     # --- Visual Market & Agent Decision Charts ---
