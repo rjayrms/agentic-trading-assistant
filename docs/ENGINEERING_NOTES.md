@@ -77,13 +77,7 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Broker-Aligned Bidirectional Rules (`src/backtest.py`, `src/risk.py`, `src/broker.py`):** Enabled short bracket orders (`OrderSide.SELL` with `OrderClass.BRACKET`) exclusively on marginable US stocks (`SPY`, `NVDA`) while keeping spot crypto (`BTC/USD`, `ETH/USD`) long-only.
   * **Empirical Impact:** Out-of-Sample Validation turned positive on both `NVDA` (`-0.06%` -> **`+1.66%`**, `1.87` Profit Factor) and `SPY` (`-0.54%` -> **`+0.21%`**, `1.57` Profit Factor), while holdout drawdown on `ETH-USD` was cut by **64%** (`-1.34%` -> `-0.48%`).
   ---
-
-### 6. `docs/ENGINEERING_NOTES.md` — Add Section 9 (Deterministic Software Bracket & Asset-Specific Stop Floors)
-
-Append this **Section 9** at the bottom of **`docs/ENGINEERING_NOTES.md`**:
-
-```markdown
-
+  
 ---
 
 ## 9. Deterministic Software Brackets & Asset-Class Stop-Loss Floors
