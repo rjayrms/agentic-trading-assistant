@@ -81,6 +81,10 @@ class TradeLedger:
             ).fetchone()
             return row is not None
 
+    def is_symbol_in_cooldown(self, broker_symbol: str, cooldown_minutes: int) -> bool:
+        """Alias for is_in_cooldown to ensure compatibility across risk callers."""
+        return self.is_in_cooldown(broker_symbol, cooldown_minutes)
+
     def log_cycle(
         self,
         *,

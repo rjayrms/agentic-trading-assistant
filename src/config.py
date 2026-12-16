@@ -57,6 +57,7 @@ DEFAULT_WATCHLIST: List[AssetConfig] = [
 class AutonomousRiskLimits(BaseModel):
     """Hard-coded circuit breakers enforced in Python before any autonomous order."""
 
+    min_confidence: float = Field(default=0.65, ge=0.0, le=1.0)     # Minimum LLM confidence floor
     max_position_pct: float = Field(default=0.05, gt=0, le=1.0)       # Max 5% equity per trade
     max_open_positions: int = Field(default=3, ge=1)                  # Max 3 concurrent trades
     max_daily_drawdown_pct: float = Field(default=0.02, gt=0, le=1.0) # Halt at 2% daily loss

@@ -1,10 +1,12 @@
-from typing import List, Literal
+from typing import List, Literal, Optional
 import pandas as pd
 import yfinance as yf
 from pydantic import BaseModel, Field
 
+SUB_HOURLY_INTERVALS = {"1m", "2m", "5m", "15m", "30m"}
+
 class StrategyParams(BaseModel):
-    """Tunable strategy parameters optimized by the self-improvement loop."""
+    """Tunable strategy parameters aligned with realistic broker execution rules."""
 
     ema_fast: int = Field(default=20, ge=5, le=60)
     ema_slow: int = Field(default=50, ge=20, le=200)
@@ -13,7 +15,9 @@ class StrategyParams(BaseModel):
     min_volume_ratio: float = Field(default=1.0, ge=0.5, le=3.5)
     atr_stop_mult: float = Field(default=1.5, ge=0.5, le=6.0)
     atr_tp_mult: float = Field(default=3.0, ge=1.0, le=12.0)
-    rationale: str = Field(default="Baseline momentum + trend alignment strategy.")
+    allow_short: bool = Field(default=True, description="Enable short entries on marginable stocks")
+    use_ema200_filter: bool = Field(default=True, description="Require price aligned with EMA-200 macro trend")
+    rationale: str = Field(default="EMA-200 filtered trend strategy with equity short support.")
 
 class BacktestMetrics(BaseModel):
     """Objective performance scorecard for a strategy run."""
@@ -28,7 +32,7 @@ class BacktestMetrics(BaseModel):
     sharpe_estimate: float
 
 def _prepare_backtest_df(df: pd.DataFrame, params: StrategyParams) -> pd.DataFrame:
-    """Compute indicators dynamically for any candidate StrategyParams."""
+    """Compute indicators including macro EMA-200 dynamically for candidate StrategyParams."""
     out = df.copy()
     close = out["Close"]
     high = out["High"]
@@ -37,6 +41,7 @@ def _prepare_backtest_df(df: pd.DataFrame, params: StrategyParams) -> pd.DataFra
 
     out["ema_fast"] = close.ewm(span=params.ema_fast, adjust=False).mean()
     out["ema_slow"] = close.ewm(span=params.ema_slow, adjust=False).mean()
+    out["ema_200"] = close.ewm(span=200, adjust=False).mean()
 
     delta = close.diff()
     gain = delta.clip(lower=0).ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
@@ -61,14 +66,17 @@ def run_backtest(
     position_pct: float = 0.05,
     fee_pct: float = 0.001,  # 0.10% simulated slippage + fee per side
 ) -> BacktestMetrics:
-    """Simulate bar-by-bar long entries with ATR stop-loss and take-profit exits."""
+    """Simulate bar-by-bar trades matching Alpaca rules (bidirectional stocks; long-only spot crypto)."""
     data = _prepare_backtest_df(df, params)
+
+    is_crypto = symbol.endswith("-USD") or "/" in symbol
+    can_short = params.allow_short and not is_crypto
 
     equity = initial_capital
     peak_equity = initial_capital
     max_dd = 0.0
 
-    in_position = False
+    position_side: Optional[Literal["LONG", "SHORT"]] = None
     entry_price = 0.0
     stop_price = 0.0
     tp_price = 0.0
@@ -82,8 +90,9 @@ def run_backtest(
         price = float(row["Close"])
         high = float(row["High"])
         low = float(row["Low"])
+        atr = float(row["atr"])
 
-        if in_position:
+        if position_side == "LONG":
             exit_price = None
             if low <= stop_price:
                 exit_price = stop_price
@@ -100,24 +109,66 @@ def run_backtest(
                     gross_profit += pnl
                 else:
                     gross_loss += abs(pnl)
-                in_position = False
+                position_side = None
 
                 peak_equity = max(peak_equity, equity)
-                dd = (peak_equity - equity) / peak_equity
-                max_dd = max(max_dd, dd)
+                max_dd = max(max_dd, (peak_equity - equity) / peak_equity)
+
+        elif position_side == "SHORT":
+            exit_price = None
+            if high >= stop_price:
+                exit_price = stop_price
+            elif low <= tp_price:
+                exit_price = tp_price
+
+            if exit_price is not None:
+                entry_credit = qty * entry_price * (1.0 - fee_pct)
+                cover_cost = qty * exit_price * (1.0 + fee_pct)
+                pnl = entry_credit - cover_cost
+                notional = qty * entry_price
+                equity += pnl
+                trade_returns.append(pnl / notional)
+                if pnl > 0:
+                    gross_profit += pnl
+                else:
+                    gross_loss += abs(pnl)
+                position_side = None
+
+                peak_equity = max(peak_equity, equity)
+                max_dd = max(max_dd, (peak_equity - equity) / peak_equity)
+
         else:
-            trend_ok = price > row["ema_fast"] > row["ema_slow"]
-            rsi_ok = params.rsi_entry_min <= row["rsi"] <= params.rsi_entry_max
             vol_ok = row["vol_ratio"] >= params.min_volume_ratio
 
-            if trend_ok and rsi_ok and vol_ok:
+            # --- LONG Entry Check (All Assets) ---
+            long_macro_ok = (price > row["ema_200"] and row["ema_slow"] > row["ema_200"]) if params.use_ema200_filter else True
+            long_trend_ok = price > row["ema_fast"] > row["ema_slow"]
+            long_rsi_ok = params.rsi_entry_min <= row["rsi"] <= params.rsi_entry_max
+
+            if long_macro_ok and long_trend_ok and long_rsi_ok and vol_ok:
                 notional = equity * position_pct
                 entry_price = price
                 qty = notional / entry_price
-                atr = float(row["atr"])
                 stop_price = entry_price - (params.atr_stop_mult * atr)
                 tp_price = entry_price + (params.atr_tp_mult * atr)
-                in_position = True
+                position_side = "LONG"
+                continue
+
+            # --- SHORT Entry Check (Marginable Stocks Only) ---
+            if can_short:
+                short_macro_ok = (price < row["ema_200"] and row["ema_slow"] < row["ema_200"]) if params.use_ema200_filter else True
+                short_trend_ok = price < row["ema_fast"] < row["ema_slow"]
+                short_rsi_min = 100.0 - params.rsi_entry_max
+                short_rsi_max = 100.0 - params.rsi_entry_min
+                short_rsi_ok = short_rsi_min <= row["rsi"] <= short_rsi_max
+
+                if short_macro_ok and short_trend_ok and short_rsi_ok and vol_ok:
+                    notional = equity * position_pct
+                    entry_price = price
+                    qty = notional / entry_price
+                    stop_price = entry_price + (params.atr_stop_mult * atr)
+                    tp_price = entry_price - (params.atr_tp_mult * atr)
+                    position_side = "SHORT"
 
     total_trades = len(trade_returns)
     wins = sum(1 for r in trade_returns if r > 0)
@@ -142,8 +193,6 @@ def run_backtest(
         sharpe_estimate=round(sharpe, 2),
     )
 
-SUB_HOURLY_INTERVALS = {"1m", "2m", "5m", "15m", "30m"}
-
 def load_train_val_data(symbol: str, period: str = "1y", interval: str = "1h") -> tuple[pd.DataFrame, pd.DataFrame]:
     """Fetch historical bars (clamping sub-hourly intervals to yfinance's 60d max) and split 70/30."""
     effective_period = period
@@ -154,14 +203,10 @@ def load_train_val_data(symbol: str, period: str = "1y", interval: str = "1h") -
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
     df = df.dropna(subset=["Close", "High", "Low"])
-    if len(df) < 100:
-        raise ValueError(f"Insufficient bars returned for {symbol} ({effective_period} @ {interval}): got {len(df)}.")
+    if len(df) < 220:
+        raise ValueError(
+            f"Insufficient bars returned for {symbol} ({effective_period} @ {interval}): got {len(df)} (need >= 220 for EMA-200)."
+        )
 
     split_idx = int(len(df) * 0.70)
     return df.iloc[:split_idx], df.iloc[split_idx:]
-
-if __name__ == "__main__":
-    train_df, val_df = load_train_val_data("BTC-USD", period="1y", interval="1h")
-    baseline = StrategyParams()
-    print("Train Metrics:", run_backtest(train_df, "BTC-USD", baseline, split="train").model_dump_json(indent=2))
-    print("Val Metrics:", run_backtest(val_df, "BTC-USD", baseline, split="validation").model_dump_json(indent=2))

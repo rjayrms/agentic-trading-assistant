@@ -60,6 +60,7 @@ def process_single_asset(
     risk_decision = evaluate_trade_risk(
         proposal=proposal,
         account=account_state,
+        snapshot=snapshot,
         asset_type=asset.asset_type,
         min_order_notional=asset.min_order_notional,
         limits=DEFAULT_RISK_LIMITS,

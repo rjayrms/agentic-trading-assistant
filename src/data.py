@@ -10,14 +10,15 @@ INTERVAL_DEFAULT_PERIODS = {
     "5m": "7d",
     "15m": "14d",
     "30m": "30d",
-    "1h": "60d",
-    "1d": "1y",
+    "1h": "90d",
+    "1d": "2y",
 }
 
 class TechnicalIndicators(BaseModel):
     rsi_14: float = Field(..., description="14-period Relative Strength Index (0-100)")
     ema_20: float = Field(..., description="20-period Exponential Moving Average")
     ema_50: float = Field(..., description="50-period Exponential Moving Average")
+    ema_200: float = Field(..., description="200-period Exponential Moving Average (macro trend filter)")
     macd: float = Field(..., description="MACD line (EMA12 - EMA26)")
     macd_signal: float = Field(..., description="9-period EMA of MACD line")
     macd_hist: float = Field(..., description="MACD histogram (MACD - Signal)")
@@ -57,7 +58,7 @@ def normalize_symbols(symbol: str, asset_type: Optional[AssetType] = None) -> tu
     return clean, clean, "stock"
 
 def _compute_indicators(df: pd.DataFrame) -> TechnicalIndicators:
-    """Compute deterministic technical indicators from an OHLCV DataFrame."""
+    """Compute deterministic technical indicators including EMA-200 from an OHLCV DataFrame."""
     close = df["Close"]
     high = df["High"]
     low = df["Low"]
@@ -67,6 +68,7 @@ def _compute_indicators(df: pd.DataFrame) -> TechnicalIndicators:
     ema_26 = close.ewm(span=26, adjust=False).mean()
     ema_20 = close.ewm(span=20, adjust=False).mean()
     ema_50 = close.ewm(span=50, adjust=False).mean()
+    ema_200 = close.ewm(span=200, adjust=False).mean()
 
     macd = ema_12 - ema_26
     macd_signal = macd.ewm(span=9, adjust=False).mean()
@@ -100,6 +102,7 @@ def _compute_indicators(df: pd.DataFrame) -> TechnicalIndicators:
         rsi_14=round(float(rsi_14.iloc[-1]), 2),
         ema_20=round(float(ema_20.iloc[-1]), 4),
         ema_50=round(float(ema_50.iloc[-1]), 4),
+        ema_200=round(float(ema_200.iloc[-1]), 4),
         macd=round(float(macd.iloc[-1]), 4),
         macd_signal=round(float(macd_signal.iloc[-1]), 4),
         macd_hist=round(float(macd_hist.iloc[-1]), 4),
@@ -116,7 +119,7 @@ def fetch_market_snapshot(
 ) -> MarketSnapshot:
     """Fetch OHLCV bars and return a validated MarketSnapshot for autonomous evaluation."""
     data_sym, broker_sym, resolved_type = normalize_symbols(symbol, asset_type)
-    resolved_period = period or INTERVAL_DEFAULT_PERIODS.get(interval, "60d")
+    resolved_period = period or INTERVAL_DEFAULT_PERIODS.get(interval, "90d")
 
     ticker = yf.Ticker(data_sym)
     df = ticker.history(period=resolved_period, interval=interval, auto_adjust=True)
@@ -125,10 +128,10 @@ def fetch_market_snapshot(
         df.columns = df.columns.get_level_values(0)
 
     df = df.dropna(subset=["Close", "High", "Low"])
-    if df.empty or len(df) < 55:
+    if df.empty or len(df) < 205:
         raise ValueError(
             f"Insufficient market data for '{data_sym}' ({resolved_period} @ {interval}) "
-            f"(got {len(df)} bars; need >= 55 for EMA-50 warmup)."
+            f"(got {len(df)} bars; need >= 205 for EMA-200 warmup)."
         )
 
     indicators = _compute_indicators(df)
@@ -145,12 +148,14 @@ def fetch_market_snapshot(
     high_20 = round(float(df["High"].tail(20).max()), 4)
     low_20 = round(float(df["Low"].tail(20).min()), 4)
 
-    if current_price > indicators.ema_20 > indicators.ema_50:
-        trend_summary = "Bullish alignment (Price > EMA20 > EMA50)"
-    elif current_price < indicators.ema_20 < indicators.ema_50:
-        trend_summary = "Bearish alignment (Price < EMA20 < EMA50)"
+    if current_price > indicators.ema_20 > indicators.ema_50 > indicators.ema_200:
+        trend_summary = "Strong Bullish alignment (Price > EMA20 > EMA50 > EMA200)"
+    elif current_price < indicators.ema_20 < indicators.ema_50 < indicators.ema_200:
+        trend_summary = "Strong Bearish alignment (Price < EMA20 < EMA50 < EMA200)"
+    elif current_price < indicators.ema_200:
+        trend_summary = "Macro Bearish regime (Price below EMA200)"
     else:
-        trend_summary = "Mixed / Consolidating (EMAs crossing or price between EMAs)"
+        trend_summary = "Macro Bullish / Consolidating (Price above EMA200)"
 
     return MarketSnapshot(
         data_symbol=data_sym,
@@ -187,8 +192,3 @@ def fetch_watchlist_snapshots(
         except Exception as exc:
             print(f"[WARN] Skipping {asset.data_symbol}: {exc}")
     return snapshots
-
-if __name__ == "__main__":
-    print("=== Phase 1 Watchlist Smoke Test (15m Bars) ===\n")
-    for snap in fetch_watchlist_snapshots(interval="15m"):
-        print(f"{snap.broker_symbol} ({snap.timeframe}) -> Price: ${snap.current_price} | RSI: {snap.indicators.rsi_14}")

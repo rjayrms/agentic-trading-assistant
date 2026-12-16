@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from src.config import DATA_DIR, LLM_TEMPERATURE, MODELS, SETTINGS
 from src.data import MarketSnapshot
 
+
 class AnalystReport(BaseModel):
     """Structured technical regime and momentum assessment from the Analyst agent."""
 
@@ -14,6 +15,7 @@ class AnalystReport(BaseModel):
     volatility_regime: Literal["low", "normal", "high"]
     key_observations: List[str] = Field(..., min_length=1, max_length=4)
     summary: str
+
 
 class TradeProposal(BaseModel):
     """Structured trade proposal from the Strategist agent (subject to Python risk guardrails)."""
@@ -25,6 +27,7 @@ class TradeProposal(BaseModel):
     proposed_stop_loss: float = Field(..., gt=0)
     proposed_take_profit: float = Field(..., gt=0)
     rationale: str
+
 
 def _call_structured_llm(model_name: str, system_prompt: str, user_prompt: str, schema_cls: type[BaseModel]):
     """Invoke local Ollama with strict Pydantic JSON schema enforcement."""
@@ -42,15 +45,18 @@ def _call_structured_llm(model_name: str, system_prompt: str, user_prompt: str, 
     raw_content = response["message"]["content"]
     return schema_cls.model_validate_json(raw_content)
 
+
 def run_analyst_agent(snapshot: MarketSnapshot) -> AnalystReport:
-    """Step 1: Evaluate technical indicators and price structure without making trade decisions."""
+    """Step 1: Evaluate technical indicators including macro EMA-200 without making trade decisions."""
     system_prompt = (
         "You are an objective quantitative market analyst. Analyze the provided OHLCV and technical "
-        "indicator snapshot for a stock or crypto asset. Base every observation strictly on the numbers "
-        "provided. Do not invent external news or prices. Output valid JSON matching the schema."
+        "indicator snapshot (including EMA-20, EMA-50, and macro EMA-200) for a stock or crypto asset. "
+        "Base every observation strictly on the numbers provided. Do not invent external news or prices. "
+        "Output valid JSON matching the schema."
     )
     user_prompt = f"Analyze this market snapshot:\n{snapshot.model_dump_json(indent=2)}"
     return _call_structured_llm(MODELS["analyst"], system_prompt, user_prompt, AnalystReport)
+
 
 def _load_active_strategy_context(symbol: str) -> str:
     """Load symbol-specific learned parameters and operator notes from data/best_strategy.json."""
@@ -81,17 +87,23 @@ def _load_active_strategy_context(symbol: str) -> str:
     except Exception:
         return f"Unable to parse strategy profile for {symbol}; use standard baseline indicator rules."
 
+
 def run_strategist_agent(snapshot: MarketSnapshot, report: AnalystReport) -> TradeProposal:
-    """Step 2: Generate a conservative BUY, SELL, or HOLD proposal with stop-loss and take-profit levels."""
+    """Step 2: Generate a conservative BUY, SELL, or HOLD proposal respecting EMA-200 and asset rules."""
     system_prompt = (
         "You are a conservative systematic trading strategist. Given a market snapshot, analyst report, "
         "and symbol-specific strategy profile, propose an action ('BUY', 'SELL', or 'HOLD').\n"
-        "Rules:\n"
+        "Strict Rules:\n"
         "1. Default to 'HOLD' if trend and momentum signals conflict or confidence is below 0.65.\n"
-        "2. For 'BUY', proposed_stop_loss MUST be below proposed_entry and proposed_take_profit MUST be above proposed_entry.\n"
-        "3. For 'SELL', proposed_stop_loss MUST be above proposed_entry and proposed_take_profit MUST be below proposed_entry.\n"
-        "4. Even on 'HOLD', provide valid reference levels around current_price for stop_loss and take_profit.\n"
-        "5. Output valid JSON matching the schema."
+        "2. Macro EMA-200 Gate: Only propose 'BUY' when current_price > indicators.ema_200. "
+        "Never buy weak bounces below EMA-200.\n"
+        "3. Short-Selling Rules: On US equities (asset_type == 'stock'), you may propose 'SELL' to open a "
+        "short position in a confirmed bear trend (current_price < ema_20 < ema_50 < ema_200). "
+        "On spot crypto (asset_type == 'crypto'), short selling is not supported—propose 'HOLD' in bear markets unless exiting an existing long.\n"
+        "4. For 'BUY', proposed_stop_loss MUST be below proposed_entry and proposed_take_profit MUST be above proposed_entry.\n"
+        "5. For 'SELL', proposed_stop_loss MUST be above proposed_entry and proposed_take_profit MUST be below proposed_entry.\n"
+        "6. Even on 'HOLD', provide valid reference levels around current_price for stop_loss and take_profit.\n"
+        "7. Output valid JSON matching the schema."
     )
     user_prompt = (
         f"Active Strategy Parameters:\n{_load_active_strategy_context(snapshot.data_symbol)}\n\n"
@@ -99,12 +111,3 @@ def run_strategist_agent(snapshot: MarketSnapshot, report: AnalystReport) -> Tra
         f"Analyst Report:\n{report.model_dump_json(indent=2)}"
     )
     return _call_structured_llm(MODELS["strategist"], system_prompt, user_prompt, TradeProposal)
-
-if __name__ == "__main__":
-    from src.data import fetch_market_snapshot
-
-    print("=== Phase 2 Per-Symbol Strategy Agent Smoke Test ===")
-    snap = fetch_market_snapshot("NVDA", asset_type="stock")
-    analyst_out = run_analyst_agent(snap)
-    proposal = run_strategist_agent(snap, analyst_out)
-    print(proposal.model_dump_json(indent=2))
