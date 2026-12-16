@@ -8,7 +8,7 @@ This document outlines the architectural trade-offs, failure modes encountered d
 
 * **Problem:** Large Language Models excel at synthesizing multi-indicator context into structured hypotheses, but they should never be trusted to enforce hard capital preservation rules, calculate position sizes, or verify portfolio state. During live testing, `gemma4:12b` proposed a high-confidence `SELL` order (`0.82`) on `SPY` when no long position was held—which would have opened an unintended short position if sent directly to a broker.
 * **Design Solution:** The LLM layer (`src/agents.py`) is strictly restricted to outputting a Pydantic-validated `TradeProposal` (`BUY`, `SELL`, or `HOLD`) with `temperature=0.0`. Every proposal passes through `evaluate_trade_risk()` in `src/risk.py`, which enforces hard Python invariants before order routing:
-  * **Long-Only Exit Enforcement:** Rejects `SELL` signals unless the ticker exists in `AccountState.held_symbols`.
+  * **Asset-Aware Directional Enforcement:** Initially enforced strict long-only exits (`SELL` rejected unless held) in v1, and evolved in v2 (see Section 8) to distinguish closing existing long positions from opening authorized short bracket entries on marginable US equities (`price < ema_200`) while rejecting unauthorized short exposure on long-only spot crypto (`BTC/USD`, `ETH/USD`, `SOL/USD`).
   * **Position Sizing & Concurrency Caps:** Hard-caps single-trade allocation at `5%` of portfolio equity and blocks new entries when `open_positions_count >= 3`.
   * **Risk/Reward & Stop-Loss Floors:** Automatically rejects setups with a Risk/Reward ratio below `1.5x` and clamps stop-loss distances to a `3%` maximum floor.
   * **Daily Drawdown Kill-Switch:** Halts all new trade approvals if intraday equity drawdown reaches `-2.0%`.
@@ -87,7 +87,7 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Asset-Specific Stop-Loss Floors (`src/config.py`, `src/risk.py`):** Separated `default_stop_loss_pct` (`3%` for US stocks) from `crypto_stop_loss_pct` (`5%` for spot crypto) so volatile crypto entries have room to absorb normal intraday noise while maintaining a strict hard stop floor.
   * **Deterministic Software Bracket Monitor (`src/ledger.py`, `src/runner.py`, `app.py`):** Added `get_latest_executed_trade()` in SQLite and `enforce_crypto_software_brackets()` running every `60 seconds` in `APScheduler` (as well as prior to each autonomous cycle) to automatically close any open crypto position the moment live price crosses its stored `stop_loss_price` or `take_profit_price`.
   * **Active-Trade Chart Overlay (`app.py`):** Updated the Plotly candlestick overlay to pin horizontal `Entry`, `SL`, and `TP` lines directly to the active executed trade whenever a position is held, preventing later `HOLD` reference levels from masking true exit thresholds.
-  
+
 ---
 
 ## 10. Shadow-Mode Sentiment Telemetry & Point-in-Time Integrity (Phase 6 Prep)
@@ -97,6 +97,16 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Read-Only Shadow Collector (`src/sentiment.py`):** Evaluates point-in-time financial headlines via Alpaca `NewsClient` (with `yfinance` and Crypto Fear & Greed Index fallbacks) filtered strictly at or before `candle_timestamp_utc`.
   * **Bounded Pydantic Scoring (`gemma4:12b`):** Converts raw headlines into a validated `SentimentSnapshot` (`sentiment_score` in `[-1.0, +1.0]`, `catalyst_type`, `headline_count`, and a 1-sentence `summary`) at `temperature=0.0`.
   * **Zero Execution Coupling (`src/runner.py`, `src/ledger.py`, `app.py`):** Persists `sentiment_score` and `sentiment_summary` into `cycle_logs` (with backward-compatible SQLite `ALTER TABLE` migration) and surfaces them inside the Streamlit audit log expander and `.csv` export while leaving `run_strategist_agent()` and `evaluate_trade_risk()` untouched until sufficient shadow data is collected for Phase 6 validation.
+  
+---
+
+## 11. Planned Phase 6 Architecture: Deterministic Arbitration & Reproducibility
+
+* **Problem:** Scaling from a single-LLM loop to multiple specialist agents and configurable models introduces three engineering challenges: (1) **Resource Contention & Pyramiding**, where multiple assets trigger simultaneously or re-enter after a cooldown window expires, potentially over-concentrating capital in correlated assets; (2) **Non-Deterministic Allocation**, if an LLM is allowed to arbitrate final portfolio weights; and (3) **Audit Drift**, where changing models, prompts, or strategy JSON parameters makes historical live fills difficult to reproduce.
+* **Design Solution:**
+  * **Deterministic Portfolio Coordinator:** Even when specialist agents enrich market context, final slot allocation will remain strictly deterministic—ranking simultaneous proposals by Risk/Reward ratio, enforcing cumulative per-symbol exposure caps (blocking unintended pyramiding), and filtering high cross-asset correlation.
+  * **Full Execution Reproducibility Snapshots:** Extend SQLite audit records (`cycle_logs`) to persist `models_used` (exact Ollama model tags), active `best_strategy.json` parameter snapshots, and `DEFAULT_RISK_LIMITS` per cycle so every live decision is fully traceable.
+  * **Fail-Safe State Reconciliation:** Harden software-based crypto bracket monitoring (`enforce_crypto_software_brackets`) with startup reconciliation and stale-quote checks to ensure open positions recover cleanly after network or process interruptions.
 
 
 

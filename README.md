@@ -75,8 +75,8 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`, `SOL-USD`) and 2-year (`SPY`, `NV
 
 | Asset | Baseline Out-of-Sample Return (Long-Only, No EMA-200) | New Out-of-Sample Return (`EMA-200` + Equity Shorts) | New Out-of-Sample Profit Factor | Validation Status |
 | :--- | :--- | :--- | :--- | :--- |
-| **`NVDA` (`2y @ 1h`)** | `-0.06%` (`0.81` PF, 3 trades) | **`+1.66%`** (`44.44%` win rate, 36 trades) | **`1.87`** (`1.52` Sharpe) | **✅ VERIFIED PROFITABLE** |
-| **`SPY` (`2y @ 1h`)** | `-0.54%` (`0.00` PF, 9 trades) | **`+0.21%`** (`28.57%` win rate, 7 trades) | **`1.57`** (`0.44` Sharpe) | **✅ VERIFIED PROFITABLE** |
+| **`NVDA` (`2y @ 1h`)** | `-0.06%` (`0.81` PF, 3 trades) | **`+1.66%`** (`44.44%` win rate, 36 trades) | **`1.87`** (`1.52` Sharpe) | **✅ Positive Holdout (`1.87` PF; forward test active)** |
+| **`SPY` (`2y @ 1h`)** | `-0.54%` (`0.00` PF, 9 trades) | **`+0.21%`** (`28.57%` win rate, 7 trades) | **`1.57`** (`0.44` Sharpe) | **✅ Positive Holdout (7 trades; forward test active)** |
 | **`BTC-USD` (`1y @ 1h`)** | `-0.51%` (`0.24` PF, 8 trades) | **`-0.28%`** (`0.29%` max DD, 7 trades) | `0.39` | ⚠️ Holdout loss cut ~45% (long-only spot) |
 | **`ETH-USD` (`1y @ 1h`)** | `-1.34%` (`0.00` PF, 10 trades) | **`-0.48%`** (`0.48%` max DD, 6 trades) | `0.33` | ⚠️ Holdout loss cut **64%** (long-only spot) |
 | **`SOL-USD` (`1y @ 1h`)** | N/A (Added in v2) | **`-0.46%`** (`+2.14%` Train, `1.70` Train PF) | `0.34` | ⚠️ Strong Train PF (`1.70`); capped holdout DD (`0.46%`) |
@@ -91,11 +91,11 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`, `SOL-USD`) and 2-year (`SPY`, `NV
 * [x] **Phase 4 — Monitoring & Live Stream UI:** Streamlit dashboard with live positions, decoupled chart/agent timeframes, `30s` live-stream fragment auto-refresh, active-trade Plotly candlestick overlays, and `.csv` audit exports (`app.py`).
 * [x] **Phase 5 — Backtester & Strategy Optimizer:** Fee-adjusted 70/30 train/validation simulator, per-symbol strategy storage, and human-in-the-loop Strategy Notes (`backtest.py`, `optimizer.py`).
 * [ ] **Phase 6 (Planned) — Modular Multi-LLM Studio & Portfolio Scaling:**
-  * [ ] **Dynamic Ollama Model Router (`data/agent_config.json`):** Select locally pulled Ollama models per role (`Analyst`, `Strategist`, `Portfolio Coordinator`) directly from the UI and log `models_used` in SQLite for A/B benchmarking.
-  * [ ] **Plug-and-Play Specialist Agents:** Add, remove, or toggle custom specialist agents (e.g., *Volatility & Breakout Guard*, *Altcoin Momentum Specialist*) with asset-class scoping (`stock`, `crypto`, `all`).
-  * [ ] **Portfolio Slot & Correlation Coordinator:** Batch-rank competing trade proposals when multiple assets trigger simultaneously so scarce position slots prioritize high Risk/Reward and low cross-asset correlation.
+  * [ ] **Dynamic Ollama Model Router & Reproducibility Snapshots (`data/agent_config.json`):** Select locally pulled Ollama models per role (`Analyst`, `Strategist`, `Sentiment`, `Portfolio Coordinator`) directly from the UI and persist `models_used`, prompt/strategy versions, and active `risk_limits` metadata in SQLite for full audit reproducibility and A/B benchmarking.
+  * [ ] **Plug-and-Play Specialist Agents:** Add, remove, or toggle custom specialist agents (e.g., *Volatility & Breakout Guard*, *Altcoin Momentum Specialist*) through a standardized interface with asset-class scoping (`stock`, `crypto`, `all`).
+  * [ ] **Deterministic Portfolio Slot & Correlation Coordinator:** Batch-rank competing trade proposals deterministically when multiple assets trigger simultaneously so scarce position slots prioritize high Risk/Reward, enforce per-symbol cumulative exposure caps (preventing unintended pyramiding across cooldown windows), and limit cross-asset correlation.
   * [ ] **VRAM-Aware Two-Stage Batch Inference:** Group Stage 1 (Analyst + Specialists) and Stage 2 (Strategist) passes across expanded watchlists (equities, altcoins, and high-volatility tiers) to minimize GPU model-swapping latency.
-  * [ ] **News & Social Sentiment Specialist (`src/sentiment.py`):** Currently collecting point-in-time Alpaca/Yahoo Finance headlines and Crypto Fear & Greed telemetry in **read-only shadow mode** inside SQLite without affecting live forward-test trades; will graduate to an active Specialist Agent with deterministic veto thresholds once out-of-sample data is validated.
+  * [ ] **News & Social Sentiment Specialist + Live Catalyst Feed (`src/sentiment.py`, `app.py`):** Currently collecting point-in-time Alpaca/Yahoo Finance headlines and Crypto Fear & Greed telemetry in **read-only shadow mode** inside SQLite without affecting live forward-test trades; will graduate to a gated Specialist Agent with deterministic veto thresholds alongside a cached live news/sentiment feed panel in Streamlit once out-of-sample shadow data is validated.
 
 ---
 
