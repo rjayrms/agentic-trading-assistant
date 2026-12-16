@@ -75,6 +75,8 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`) and 2-year (`SPY`, `NVDA`) hourly
 | **`SPY` (`2y @ 1h`)** | `-0.54%` (`0.00` PF, 9 trades) | **`+0.21%`** (`28.57%` win rate, 7 trades) | **`1.57`** (`0.44` Sharpe) | **✅ VERIFIED PROFITABLE** |
 | **`BTC-USD` (`1y @ 1h`)** | `-0.51%` (`0.24` PF, 8 trades) | **`-0.28%`** (`0.29%` max DD, 7 trades) | `0.39` | ⚠️ Holdout loss cut ~45% (long-only spot) |
 | **`ETH-USD` (`1y @ 1h`)** | `-1.34%` (`0.00` PF, 10 trades) | **`-0.48%`** (`0.48%` max DD, 6 trades) | `0.33` | ⚠️ Holdout loss cut **64%** (long-only spot) |
+| **`SOL-USD` (`1y @ 1h`)** | N/A (Added in v2) | **`-0.46%`** (`+2.14%` Train, `1.70` Train PF) | `0.34` | ⚠️ Strong Train PF (`1.70`); capped holdout DD (`0.46%`) |
+
 
 ## 🚀 Roadmap & Progress
 
