@@ -51,7 +51,9 @@ DEFAULT_WATCHLIST: List[AssetConfig] = [
     AssetConfig(data_symbol="NVDA", broker_symbol="NVDA", asset_type="stock"),
     AssetConfig(data_symbol="BTC-USD", broker_symbol="BTC/USD", asset_type="crypto"),
     AssetConfig(data_symbol="ETH-USD", broker_symbol="ETH/USD", asset_type="crypto"),
+    AssetConfig(data_symbol="SOL-USD", broker_symbol="SOL/USD", asset_type="crypto"),
 ]
+
 
 
 class AutonomousRiskLimits(BaseModel):
