@@ -108,7 +108,12 @@ col1, col2, col3, col4 = st.columns(4)
 col1.metric("Portfolio Equity", f"${acct.equity_usd:,.2f}", f"{acct.daily_pnl_pct:+.2%} today")
 col2.metric("Available Cash", f"${acct.cash_usd:,.2f}")
 col3.metric("Open Positions", f"{acct.open_positions_count} / {DEFAULT_RISK_LIMITS.max_open_positions}")
-col4.metric("Tracked Assets", f"{len(DEFAULT_WATCHLIST)} ({', '.join(a.broker_symbol for a in DEFAULT_WATCHLIST)})")
+with col4:
+    st.metric("Tracked Assets", f"{len(DEFAULT_WATCHLIST)}")
+    with st.popover(f"📋 View {len(DEFAULT_WATCHLIST)} Assets", width="stretch"):
+        st.markdown("**Active Watchlist**")
+        for asset in DEFAULT_WATCHLIST:
+            st.write(f"• **{asset.broker_symbol}** (`{asset.asset_type}`)")
 
 st.divider()
 
