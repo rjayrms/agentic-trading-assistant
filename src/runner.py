@@ -1,14 +1,65 @@
 import argparse
-import time
 from datetime import datetime, timezone
+from typing import List
 from apscheduler.schedulers.blocking import BlockingScheduler
 
 from src.agents import run_analyst_agent, run_strategist_agent
 from src.broker import BrokerAdapter
-from src.config import AssetConfig, DEFAULT_RISK_LIMITS, DEFAULT_WATCHLIST, SETTINGS
+from src.config import AssetConfig, DEFAULT_RISK_LIMITS, DEFAULT_WATCHLIST
 from src.data import fetch_market_snapshot
 from src.ledger import TradeLedger
 from src.risk import evaluate_trade_risk
+
+
+def enforce_crypto_software_brackets(
+    broker: BrokerAdapter | None = None,
+    ledger: TradeLedger | None = None,
+    timeframe: str = "1h",
+) -> list[str]:
+    """Deterministically close open spot crypto positions if price hits stored SL or TP."""
+    broker = broker or BrokerAdapter()
+    ledger = ledger or TradeLedger()
+    triggered: list[str] = []
+
+    for pos in broker.get_open_positions():
+        if pos.get("Asset Class") != "CRYPTO":
+            continue
+        raw_sym = pos["Symbol"]  # e.g., "BTCUSD"
+        norm_sym = f"{raw_sym[:-3]}/USD" if "/" not in raw_sym and raw_sym.endswith("USD") else raw_sym
+        last_trade = ledger.get_latest_executed_trade(norm_sym)
+        if not last_trade or last_trade.get("action") != "BUY":
+            continue
+
+        cur_price = float(pos["Current Price"].replace("$", "").replace(",", ""))
+        sl_price = last_trade.get("stop_loss_price")
+        tp_price = last_trade.get("take_profit_price")
+
+        hit_sl = sl_price is not None and cur_price <= float(sl_price)
+        hit_tp = tp_price is not None and cur_price >= float(tp_price)
+
+        if hit_sl or hit_tp:
+            trigger_label = f"STOP-LOSS (${float(sl_price):,.2f})" if hit_sl else f"TAKE-PROFIT (${float(tp_price):,.2f})"
+            close_res = broker.close_position(raw_sym)
+            ledger.log_cycle(
+                broker_symbol=norm_sym,
+                asset_type="crypto",
+                timeframe=timeframe,
+                candle_timestamp_utc=f"bracket_exit_{datetime.now(timezone.utc).isoformat()}",
+                action="SELL",
+                confidence=1.0,
+                risk_approved=True,
+                order_submitted=close_res.submitted,
+                broker_order_id=close_res.broker_order_id,
+                entry_price=cur_price,
+                stop_loss_price=sl_price,
+                take_profit_price=tp_price,
+                rationale=f"Deterministic Software Bracket triggered {trigger_label} at ${cur_price:,.2f}.",
+            )
+            msg = f"[BRACKET EXIT] {norm_sym}: {trigger_label} -> {close_res.status}"
+            print(msg)
+            triggered.append(msg)
+
+    return triggered
 
 
 def process_single_asset(
@@ -16,46 +67,23 @@ def process_single_asset(
     broker: BrokerAdapter,
     ledger: TradeLedger,
     timeframe: str = "1h",
-) -> None:
-    """Run one complete autonomous evaluation + execution cycle for a single stock or crypto asset."""
-    print(f"\n[{datetime.now(timezone.utc).strftime('%H:%M:%S UTC')}] Evaluating {asset.broker_symbol} ({asset.asset_type})...")
-
-    # 1. Check market hours (crypto is 24/7; stocks follow US market clock)
+) -> str:
+    """Execute one full perception -> reasoning -> risk -> execution -> audit cycle for an asset."""
     if not broker.is_asset_tradable_now(asset.asset_type):
-        print(f"  -> Skipped: US stock market is currently closed for {asset.broker_symbol}.")
-        return
+        return f"[SKIP] {asset.broker_symbol}: Market closed."
 
-    # 2. Fetch latest market data and indicators (period=None auto-resolves valid lookback for 5m/15m/30m/1h/1d)
-    try:
-        snapshot = fetch_market_snapshot(
-            symbol=asset.data_symbol,
-            asset_type=asset.asset_type,
-            period=None,
-            interval=timeframe,
-        )
-    except Exception as exc:
-        print(f"  -> [ERROR] Data fetch failed for {asset.broker_symbol}: {exc}")
-        return
-
-    # 3. Candle deduplication check (prevent duplicate orders on the same bar)
-    if ledger.was_candle_processed(asset.broker_symbol, timeframe, snapshot.candle_timestamp_utc):
-        print(f"  -> Skipped: Candle {snapshot.candle_timestamp_utc} already processed.")
-        return
-
-    # 4. Run Analyst & Strategist LLM agents (gemma4:12b)
-    try:
-        analyst_report = run_analyst_agent(snapshot)
-        proposal = run_strategist_agent(snapshot, analyst_report)
-    except Exception as exc:
-        print(f"  -> [ERROR] LLM agent failed for {asset.broker_symbol}: {exc}")
-        return
-
-    print(
-        f"  -> Strategist Proposal: {proposal.action} | Confidence: {proposal.confidence:.2f} "
-        f"| Entry: ${proposal.proposed_entry:.2f}"
+    snapshot = fetch_market_snapshot(
+        symbol=asset.data_symbol,
+        asset_type=asset.asset_type,
+        interval=timeframe,
     )
 
-    # 5. Deterministic Risk Guardrail Evaluation
+    if ledger.was_candle_processed(asset.broker_symbol, timeframe, snapshot.candle_timestamp_utc):
+        return f"[DEDUP] {asset.broker_symbol}: Candle {snapshot.candle_timestamp_utc} already evaluated."
+
+    report = run_analyst_agent(snapshot)
+    proposal = run_strategist_agent(snapshot, report)
+
     account_state = broker.get_account_state()
     risk_decision = evaluate_trade_risk(
         proposal=proposal,
@@ -67,24 +95,13 @@ def process_single_asset(
         ledger=ledger,
     )
 
-    # 6. Execute approved trade (or log HOLD / Risk Rejection)
-    order_submitted = False
-    broker_order_id = None
+    exec_result = broker.execute_order(
+        broker_symbol=asset.broker_symbol,
+        asset_type=asset.asset_type,
+        side=proposal.action if proposal.action in ("BUY", "SELL") else "BUY",
+        decision=risk_decision,
+    )
 
-    if risk_decision.approved:
-        exec_result = broker.execute_order(
-            broker_symbol=asset.broker_symbol,
-            asset_type=asset.asset_type,
-            side=proposal.action,
-            decision=risk_decision,
-        )
-        order_submitted = exec_result.submitted
-        broker_order_id = exec_result.broker_order_id
-        print(f"  -> Execution [{exec_result.mode}]: {exec_result.status} — {exec_result.message}")
-    else:
-        print(f"  -> Risk Guardrail: REJECTED/HOLD — {risk_decision.rejection_reason}")
-
-    # Persist full audit record to SQLite
     ledger.log_cycle(
         broker_symbol=asset.broker_symbol,
         asset_type=asset.asset_type,
@@ -94,8 +111,8 @@ def process_single_asset(
         confidence=proposal.confidence,
         risk_approved=risk_decision.approved,
         rejection_reason=risk_decision.rejection_reason,
-        order_submitted=order_submitted,
-        broker_order_id=broker_order_id,
+        order_submitted=exec_result.submitted,
+        broker_order_id=exec_result.broker_order_id,
         notional_usd=risk_decision.notional_usd,
         entry_price=risk_decision.final_entry,
         stop_loss_price=risk_decision.final_stop_loss,
@@ -105,51 +122,43 @@ def process_single_asset(
         proposal_payload=proposal.model_dump(),
     )
 
-
-def run_autonomous_cycle(timeframe: str = "1h") -> None:
-    """Scan the entire multi-asset watchlist in one autonomous pass."""
-    print("=" * 65)
-    print(
-        f"AUTONOMOUS CYCLE START | Mode: {'PAPER' if SETTINGS.paper_mode else 'LIVE'} "
-        f"| Enabled: {SETTINGS.autonomous_enabled} | Timeframe: {timeframe}"
+    return (
+        f"[OK] {asset.broker_symbol} | Action={proposal.action} (conf={proposal.confidence:.2f}) | "
+        f"Approved={risk_decision.approved} | Status={exec_result.status} ({exec_result.message})"
     )
-    print("=" * 65)
 
+
+def run_autonomous_cycle(
+    watchlist: List[AssetConfig] = DEFAULT_WATCHLIST,
+    timeframe: str = "1h",
+) -> None:
+    """Run software bracket checks first, then evaluate one autonomous pass across the watchlist."""
+    print(f"\n=== Starting Autonomous Trading Cycle (timeframe={timeframe}) ===")
     broker = BrokerAdapter()
     ledger = TradeLedger()
 
-    for asset in DEFAULT_WATCHLIST:
-        process_single_asset(asset=asset, broker=broker, ledger=ledger, timeframe=timeframe)
-        time.sleep(0.5)
+    enforce_crypto_software_brackets(broker=broker, ledger=ledger, timeframe=timeframe)
 
-    print("\nCycle complete. Audit records saved to SQLite ledger.")
-
-
-def start_scheduler(interval_minutes: int = 60, timeframe: str = "1h") -> None:
-    """Run the autonomous trading loop continuously on a fixed schedule."""
-    scheduler = BlockingScheduler(timezone="UTC")
-    scheduler.add_job(
-        run_autonomous_cycle,
-        trigger="interval",
-        minutes=interval_minutes,
-        kwargs={"timeframe": timeframe},
-        next_run_time=datetime.now(timezone.utc),
-    )
-    print(f"Autonomous scheduler started (scanning every {interval_minutes}m on {timeframe} bars). Press Ctrl+C to stop.")
-    try:
-        scheduler.start()
-    except (KeyboardInterrupt, SystemExit):
-        print("\nAutonomous scheduler stopped safely.")
+    for asset in watchlist:
+        try:
+            summary = process_single_asset(asset, broker, ledger, timeframe=timeframe)
+            print(summary)
+        except Exception as exc:
+            print(f"[ERROR] {asset.broker_symbol}: {exc}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Autonomous Multi-Asset Trading Runner")
-    parser.add_argument("--loop", action="store_true", help="Run continuously on a scheduled interval")
-    parser.add_argument("--interval", type=int, default=60, help="Polling interval in minutes for --loop mode")
-    parser.add_argument("--timeframe", type=str, default="1h", help="Candle timeframe (e.g., 5m, 15m, 30m, 1h, 1d)")
+    parser.add_argument("--loop", action="store_true", help="Run continuously via APScheduler")
+    parser.add_argument("--interval", type=int, default=60, help="Loop interval in minutes (default: 60)")
+    parser.add_argument("--timeframe", type=str, default="1h", help="OHLCV bar interval (default: 1h)")
     args = parser.parse_args()
 
-    if args.loop:
-        start_scheduler(interval_minutes=args.interval, timeframe=args.timeframe)
-    else:
+    if not args.loop:
         run_autonomous_cycle(timeframe=args.timeframe)
+    else:
+        print(f"Starting APScheduler loop every {args.interval} minute(s) on {args.timeframe} bars...")
+        run_autonomous_cycle(timeframe=args.timeframe)
+        scheduler = BlockingScheduler()
+        scheduler.add_job(run_autonomous_cycle, "interval", minutes=args.interval, kwargs={"timeframe": args.timeframe})
+        scheduler.start()

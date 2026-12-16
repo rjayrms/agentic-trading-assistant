@@ -76,6 +76,23 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Macro `EMA-200` Trend Gate (`src/data.py`, `src/risk.py`, `src/backtest.py`):** Added `ema_200` across indicators, risk checks, and backtests—requiring `price > ema_200` for `BUY` orders and `price < ema_200` for short `SELL` orders.
   * **Broker-Aligned Bidirectional Rules (`src/backtest.py`, `src/risk.py`, `src/broker.py`):** Enabled short bracket orders (`OrderSide.SELL` with `OrderClass.BRACKET`) exclusively on marginable US stocks (`SPY`, `NVDA`) while keeping spot crypto (`BTC/USD`, `ETH/USD`) long-only.
   * **Empirical Impact:** Out-of-Sample Validation turned positive on both `NVDA` (`-0.06%` -> **`+1.66%`**, `1.87` Profit Factor) and `SPY` (`-0.54%` -> **`+0.21%`**, `1.57` Profit Factor), while holdout drawdown on `ETH-USD` was cut by **64%** (`-1.34%` -> `-0.48%`).
+  ---
+
+### 6. `docs/ENGINEERING_NOTES.md` — Add Section 9 (Deterministic Software Bracket & Asset-Specific Stop Floors)
+
+Append this **Section 9** at the bottom of **`docs/ENGINEERING_NOTES.md`**:
+
+```markdown
+
+---
+
+## 9. Deterministic Software Brackets & Asset-Class Stop-Loss Floors
+
+* **Problem:** During live paper testing, US equities (`SPY`, `NVDA`) automatically enforced stop-losses and take-profits via Alpaca's server-side `OrderClass.BRACKET`, whereas Alpaca's spot crypto API (`BTC/USD`, `ETH/USD`, `SOL/USD`) only accepts plain `MarketOrderRequest` entries without server-side bracket legs. Consequently, open crypto positions relied on future LLM cycles proposing `SELL` to exit—leaving stop-loss levels unenforced between hourly scans—while the dashboard chart overlay displayed reference levels from the most recent `HOLD` candle rather than the executed `BUY` entry. Additionally, a uniform `3%` stop-loss floor was overly tight for volatile 24/7 crypto swings compared to US equities.
+* **Design Solution:**
+  * **Asset-Specific Stop-Loss Floors (`src/config.py`, `src/risk.py`):** Separated `default_stop_loss_pct` (`3%` for US stocks) from `crypto_stop_loss_pct` (`5%` for spot crypto) so volatile crypto entries have room to absorb normal intraday noise while maintaining a strict hard stop floor.
+  * **Deterministic Software Bracket Monitor (`src/ledger.py`, `src/runner.py`, `app.py`):** Added `get_latest_executed_trade()` in SQLite and `enforce_crypto_software_brackets()` running every `60 seconds` in `APScheduler` (as well as prior to each autonomous cycle) to automatically close any open crypto position the moment live price crosses its stored `stop_loss_price` or `take_profit_price`.
+  * **Active-Trade Chart Overlay (`app.py`):** Updated the Plotly candlestick overlay to pin horizontal `Entry`, `SL`, and `TP` lines directly to the active executed trade whenever a position is held, preventing later `HOLD` reference levels from masking true exit thresholds.
 
 
 

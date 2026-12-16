@@ -6,12 +6,14 @@ from src.config import AssetType, AutonomousRiskLimits, DEFAULT_RISK_LIMITS, SET
 from src.data import MarketSnapshot
 from src.ledger import TradeLedger
 
+
 class AccountState(BaseModel):
     equity_usd: float
     cash_usd: float
     daily_pnl_pct: float
     open_positions_count: int
     held_symbols: List[str]
+
 
 class RiskDecision(BaseModel):
     approved: bool
@@ -23,6 +25,7 @@ class RiskDecision(BaseModel):
     final_take_profit: float = 0.0
     risk_reward_ratio: float = 0.0
 
+
 def evaluate_trade_risk(
     proposal: TradeProposal,
     account: AccountState,
@@ -32,7 +35,7 @@ def evaluate_trade_risk(
     limits: AutonomousRiskLimits = DEFAULT_RISK_LIMITS,
     ledger: Optional[TradeLedger] = None,
 ) -> RiskDecision:
-    """Deterministic Python circuit breakers with EMA-200 regime gate and realistic short rules."""
+    """Deterministic Python circuit breakers with EMA-200 regime gate and asset-specific stop floors."""
     symbol = proposal.broker_symbol
     entry = proposal.proposed_entry
     stop_loss = proposal.proposed_stop_loss
@@ -122,7 +125,8 @@ def evaluate_trade_risk(
                 final_take_profit=take_profit,
             )
 
-        max_allowed_stop = entry * (1.0 - limits.default_stop_loss_pct)
+        stop_pct = limits.crypto_stop_loss_pct if asset_type == "crypto" else limits.default_stop_loss_pct
+        max_allowed_stop = entry * (1.0 - stop_pct)
         if stop_loss > max_allowed_stop:
             stop_loss = round(max_allowed_stop, 4)
 
@@ -131,7 +135,6 @@ def evaluate_trade_risk(
 
     else:  # SELL (either closing an existing long OR opening a short on marginable stocks)
         if not is_holding:
-            # Alpaca spot crypto is strictly long-only; US stocks support short bracket orders
             if asset_type == "crypto":
                 return RiskDecision(
                     approved=False,

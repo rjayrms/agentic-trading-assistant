@@ -15,7 +15,7 @@ from src.optimizer import (
     run_self_improvement_loop,
     update_strategy_notes,
 )
-from src.runner import run_autonomous_cycle
+from src.runner import enforce_crypto_software_brackets, run_autonomous_cycle
 
 st.set_page_config(
     page_title="Agentic Multi-Asset Trading Dashboard",
@@ -26,7 +26,7 @@ st.set_page_config(
 
 @st.cache_resource
 def get_background_scheduler() -> BackgroundScheduler:
-    """Singleton background scheduler that starts with Auto-Run enabled and runs immediately on launch."""
+    """Singleton scheduler with Auto-Run enabled on launch and a 60s crypto SL/TP bracket monitor."""
     sched = BackgroundScheduler(timezone="UTC")
     sched.add_job(
         run_autonomous_cycle,
@@ -38,6 +38,15 @@ def get_background_scheduler() -> BackgroundScheduler:
         coalesce=True,
         next_run_time=datetime.now(timezone.utc),
         kwargs={"timeframe": "1h"},
+    )
+    sched.add_job(
+        enforce_crypto_software_brackets,
+        trigger="interval",
+        seconds=60,
+        id="crypto_bracket_guard",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
     )
     sched.start()
     return sched
@@ -71,6 +80,10 @@ with st.sidebar:
     st.write(f"• **Max Position Size:** `{DEFAULT_RISK_LIMITS.max_position_pct:.0%}`")
     st.write(f"• **Max Open Positions:** `{DEFAULT_RISK_LIMITS.max_open_positions}`")
     st.write(f"• **Max Daily Drawdown:** `{DEFAULT_RISK_LIMITS.max_daily_drawdown_pct:.0%}`")
+    st.write(
+        f"• **Stop-Loss Floor:** `{DEFAULT_RISK_LIMITS.default_stop_loss_pct:.0%}` stocks / "
+        f"`{DEFAULT_RISK_LIMITS.crypto_stop_loss_pct:.0%}` crypto"
+    )
     st.write(f"• **Min Risk/Reward:** `{DEFAULT_RISK_LIMITS.min_risk_reward_ratio:.2f}x`")
     st.write(f"• **Symbol Cooldown:** `{DEFAULT_RISK_LIMITS.cooldown_minutes} min`")
 
@@ -96,11 +109,11 @@ with st.sidebar:
                 coalesce=True,
                 kwargs={"timeframe": timeframe},
             )
-        st.caption(f"🟢 Auto-run active: scanning every `{auto_interval}m` on `{timeframe}` bars.")
+        st.caption(f"🟢 Auto-run active: scanning every `{auto_interval}m` on `{timeframe}` bars (+60s crypto SL/TP guard).")
     else:
         if existing_job is not None:
             scheduler.remove_job("auto_cycle")
-        st.caption("⚪ Auto-run paused (manual mode).")
+        st.caption("⚪ Auto-run paused (60s crypto SL/TP guard still active).")
 
     if st.button("▶️ Run Autonomous Cycle Now", width="stretch", type="primary"):
         with st.spinner(f"Scanning watchlist ({timeframe}) with gemma4:12b & evaluating risk..."):
@@ -202,14 +215,16 @@ def render_live_telemetry_section():
                 fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_20"], mode="lines", name="EMA 20", line=dict(color="#00CC96", width=1.5)))
                 fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_50"], mode="lines", name="EMA 50", line=dict(color="#FFA15A", width=1.5)))
 
+                active_trade = ledger.get_latest_executed_trade(selected_asset.broker_symbol)
                 matching_logs = [r for r in logs if r["broker_symbol"] == selected_asset.broker_symbol and r["entry_price"] is not None]
-                if matching_logs:
-                    latest = matching_logs[0]
-                    fig.add_hline(y=latest["entry_price"], line_dash="dot", line_color="#636EFA", annotation_text=f"Entry (${latest['entry_price']:,.2f})")
-                    if latest["stop_loss_price"] is not None:
-                        fig.add_hline(y=latest["stop_loss_price"], line_dash="dash", line_color="#EF553B", annotation_text=f"SL (${latest['stop_loss_price']:,.2f})")
-                    if latest["take_profit_price"] is not None:
-                        fig.add_hline(y=latest["take_profit_price"], line_dash="dash", line_color="#00CC96", annotation_text=f"TP (${latest['take_profit_price']:,.2f})")
+                target_row = active_trade if (active_trade and selected_asset.broker_symbol in acct.held_symbols) else (matching_logs[0] if matching_logs else None)
+
+                if target_row:
+                    fig.add_hline(y=target_row["entry_price"], line_dash="dot", line_color="#636EFA", annotation_text=f"Entry (${target_row['entry_price']:,.2f})")
+                    if target_row["stop_loss_price"] is not None:
+                        fig.add_hline(y=target_row["stop_loss_price"], line_dash="dash", line_color="#EF553B", annotation_text=f"SL (${target_row['stop_loss_price']:,.2f})")
+                    if target_row["take_profit_price"] is not None:
+                        fig.add_hline(y=target_row["take_profit_price"], line_dash="dash", line_color="#00CC96", annotation_text=f"TP (${target_row['take_profit_price']:,.2f})")
 
                 fig.update_layout(height=420, margin=dict(l=10, r=10, t=30, b=10), xaxis_rangeslider_visible=False, template="plotly_dark", title=f"{selected_asset.broker_symbol} ({chart_timeframe})")
                 st.plotly_chart(fig, width="stretch")

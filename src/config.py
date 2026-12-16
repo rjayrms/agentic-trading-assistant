@@ -55,7 +55,6 @@ DEFAULT_WATCHLIST: List[AssetConfig] = [
 ]
 
 
-
 class AutonomousRiskLimits(BaseModel):
     """Hard-coded circuit breakers enforced in Python before any autonomous order."""
 
@@ -63,7 +62,8 @@ class AutonomousRiskLimits(BaseModel):
     max_position_pct: float = Field(default=0.05, gt=0, le=1.0)       # Max 5% equity per trade
     max_open_positions: int = Field(default=3, ge=1)                  # Max 3 concurrent trades
     max_daily_drawdown_pct: float = Field(default=0.02, gt=0, le=1.0) # Halt at 2% daily loss
-    default_stop_loss_pct: float = Field(default=0.03, gt=0, le=1.0)  # Mandatory 3% stop-loss
+    default_stop_loss_pct: float = Field(default=0.03, gt=0, le=1.0)  # Mandatory 3% stop-loss (stocks)
+    crypto_stop_loss_pct: float = Field(default=0.05, gt=0, le=1.0)   # Wider 5% stop-loss floor (crypto)
     min_risk_reward_ratio: float = Field(default=1.5, gt=0)           # Minimum 1.5:1 R/R
     cooldown_minutes: int = Field(default=60, ge=1)                   # Prevent duplicate symbol orders
 

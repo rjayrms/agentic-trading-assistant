@@ -167,21 +167,17 @@ class TradeLedger:
             ).fetchall()
             return [dict(r) for r in rows]
 
-
-if __name__ == "__main__":
-    print("=== Phase 1 Ledger Smoke Test ===")
-    ledger = TradeLedger()
-    row_id = ledger.log_cycle(
-        broker_symbol="BTC/USD",
-        asset_type="crypto",
-        timeframe="1h",
-        candle_timestamp_utc="2026-12-15T18:00:00+00:00",
-        action="HOLD",
-        confidence=0.62,
-        risk_approved=False,
-        rejection_reason="Test smoke run - HOLD signal",
-        rationale="Smoke test entry verifying SQLite audit schema and deduplication.",
-    )
-    print(f"Logged row ID: {row_id}")
-    print("Duplicate check:", ledger.was_candle_processed("BTC/USD", "1h", "2026-12-15T18:00:00+00:00"))
-    print("Recent entries count:", len(ledger.get_recent_logs()))
+    def get_latest_executed_trade(self, broker_symbol: str) -> Optional[Dict[str, Any]]:
+        """Return the most recent executed BUY/SELL order record for a symbol."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM cycle_logs
+                WHERE broker_symbol = ?
+                  AND order_submitted = 1
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (broker_symbol,),
+            ).fetchone()
+            return dict(row) if row else None
