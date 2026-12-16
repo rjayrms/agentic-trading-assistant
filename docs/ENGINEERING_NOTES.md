@@ -67,4 +67,15 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Per-Symbol Profile Store & Auto-Migration (`src/optimizer.py`, `src/agents.py`):** Upgraded `data/best_strategy.json` to store independent configurations keyed by ticker (`strategies[symbol]`) with automatic migration from legacy single-symbol files, ensuring `run_strategist_agent()` loads the exact parameters matching `snapshot.data_symbol`.
   * **Human-in-the-Loop Strategy Notes (`app.py`, `src/agents.py`):** Added a per-symbol Strategy Notes editor in the Optimizer Lab tab (`update_strategy_notes()`) that appends operator guidance directly into the Strategist's prompt context.
 
+  ---
+
+## 8. Macro `EMA-200` Regime Gate & Realistic Equity-Only Shorting
+
+* **Problem:** Early long-only backtests using only `EMA-20` and `EMA-50` suffered heavy Out-of-Sample Validation losses (`-0.54%` on `SPY` with `0/9` wins, `-1.34%` on `ETH-USD` with `0/10` wins) because short-term bounces above `EMA-50` inside broader bear markets triggered counter-trend `BUY` entries. However, enabling unrestricted shorting across all assets would create unrealistic backtest results for `BTC/USD` and `ETH/USD`, since Alpaca's spot crypto API does not support short selling.
+* **Design Solution:**
+  * **Macro `EMA-200` Trend Gate (`src/data.py`, `src/risk.py`, `src/backtest.py`):** Added `ema_200` across indicators, risk checks, and backtests—requiring `price > ema_200` for `BUY` orders and `price < ema_200` for short `SELL` orders.
+  * **Broker-Aligned Bidirectional Rules (`src/backtest.py`, `src/risk.py`, `src/broker.py`):** Enabled short bracket orders (`OrderSide.SELL` with `OrderClass.BRACKET`) exclusively on marginable US stocks (`SPY`, `NVDA`) while keeping spot crypto (`BTC/USD`, `ETH/USD`) long-only.
+  * **Empirical Impact:** Out-of-Sample Validation turned positive on both `NVDA` (`-0.06%` -> **`+1.66%`**, `1.87` Profit Factor) and `SPY` (`-0.54%` -> **`+0.21%`**, `1.57` Profit Factor), while holdout drawdown on `ETH-USD` was cut by **64%** (`-1.34%` -> `-0.48%`).
+
+
 

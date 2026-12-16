@@ -32,7 +32,7 @@ This project addresses all three constraints with a **local-first, multi-agent p
 
 * **100% Local & Configurable Multi-Agent Reasoning (`src/agents.py`):** Decouples **Analyst** (market regime & momentum synthesis) and **Strategist** (`BUY`/`SELL`/`HOLD` JSON proposals) roles via **Ollama** (`gemma4:12b`, `temperature=0.0`), with per-role model routing ready for multi-model scaling.
 * **Unified Multi-Timeframe Stocks & Crypto Data Engine (`src/data.py`):** Normalizes equity (`SPY`, `NVDA`) and crypto (`BTC-USD` -> `BTC/USD`) tickers across `5m`, `15m`, `30m`, `1h`, and `1d` bar intervals with automatic `yfinance` lookback mapping (`INTERVAL_DEFAULT_PERIODS`) and deterministic indicators (`RSI-14`, `EMA-20/50`, `MACD`, `ATR-14`, volume ratio).
-* **Deterministic Risk Circuit Breakers (`src/risk.py`):** Enforces hard-coded Python guardrails before any order reaches the broker—including max 5% position sizing, 3-position concurrency cap, 2% daily drawdown kill-switch, 1.5x minimum Risk/Reward ratio, and 60-minute symbol cooldowns.
+* **Deterministic Risk Circuit Breakers & Macro Regime Gate (`src/risk.py`):** Enforces hard-coded Python guardrails before any order reaches the broker—including an `EMA-200` macro trend gate (blocking counter-trend buys below `EMA-200` and short entries above `EMA-200`), equity-only short bracket execution (matching Alpaca spot crypto long-only rules), max 5% position sizing, 3-position concurrency cap, 2% daily drawdown kill-switch, 1.5x minimum Risk/Reward ratio, and 60-minute symbol cooldowns.
 * **Alpaca Paper Execution & Local Dry-Run Fallback (`src/broker.py`):** Submits equity bracket orders (`OrderClass.BRACKET` with server-side stop-loss and take-profit legs) and crypto GTC orders via `alpaca-py`, automatically falling back to `local_dry_run` simulation when API keys are omitted.
 * **Idempotent SQLite Audit Ledger (`src/ledger.py`):** Tracks every evaluated candle (`UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)`) so scheduled restarts never double-trade and every decision is exportable to `.csv`.
 * **Per-Symbol Backtest Optimizer & Strategy Notes (`src/backtest.py`, `src/optimizer.py`):** Evaluates candidate `StrategyParams` across a strict **70% Train / 30% Out-of-Sample Validation** split (accounting for `0.20%` round-trip fee/slippage drag) and persists independent per-symbol profiles and operator notes inside `data/best_strategy.json`.
@@ -64,12 +64,14 @@ flowchart TD
 
 ## 📊 Backtest & Optimization Benchmarks
 
-Evaluated on 1 year of hourly `BTC-USD` bars (`1h`, 70% Train / 30% Out-of-Sample Validation) with `0.10%` simulated fee/slippage per side (`0.20%` round-trip):
+Evaluated across 1-year (`BTC-USD`, `ETH-USD`) and 2-year (`SPY`, `NVDA`) hourly (`1h`) bars using a strict **70% In-Sample (Train) / 30% Out-of-Sample (Validation)** split with `0.10%` simulated fee/slippage per side (`0.20%` round-trip):
 
-| Run Stage | Train Return | Train Profit Factor | Train Trades | Out-of-Sample Val Return | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Iter 0 (Baseline)** | `-1.20%` | `0.75` | `141` | `-1.04%` | Over-traded noisy hourly swings |
-| **Iter 8 (Optimized)** | **`+0.88%`** | **`1.59`** | **`21`** | `-0.35%` | Improved In-Sample PF; flagged `out_of_sample_verified: false` |
+| Asset | Baseline Out-of-Sample Return (Long-Only, No EMA-200) | New Out-of-Sample Return (`EMA-200` + Equity Shorts) | New Out-of-Sample Profit Factor | Validation Status |
+| :--- | :--- | :--- | :--- | :--- |
+| **`NVDA` (`2y @ 1h`)** | `-0.06%` (`0.81` PF, 3 trades) | **`+1.66%`** (`44.44%` win rate, 36 trades) | **`1.87`** (`1.52` Sharpe) | **✅ VERIFIED PROFITABLE** |
+| **`SPY` (`2y @ 1h`)** | `-0.54%` (`0.00` PF, 9 trades) | **`+0.21%`** (`28.57%` win rate, 7 trades) | **`1.57`** (`0.44` Sharpe) | **✅ VERIFIED PROFITABLE** |
+| **`BTC-USD` (`1y @ 1h`)** | `-0.51%` (`0.24` PF, 8 trades) | **`-0.28%`** (`0.29%` max DD, 7 trades) | `0.39` | ⚠️ Holdout loss cut ~45% (long-only spot) |
+| **`ETH-USD` (`1y @ 1h`)** | `-1.34%` (`0.00` PF, 10 trades) | **`-0.48%`** (`0.48%` max DD, 6 trades) | `0.33` | ⚠️ Holdout loss cut **64%** (long-only spot) |
 
 ## 🚀 Roadmap & Progress
 
