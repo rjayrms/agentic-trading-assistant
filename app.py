@@ -251,9 +251,20 @@ def render_live_telemetry_fragment() -> None:
         st.info("No cycles logged yet.")
     else:
         df = pd.DataFrame(logs)
-        display_cols = ["id", "logged_at_utc", "broker_symbol", "asset_type", "timeframe", "action", "confidence", "risk_approved", "order_submitted", "notional_usd", "entry_price", "stop_loss_price", "take_profit_price", "rejection_reason"]
+        base_cols = [
+            "id", "logged_at_utc", "broker_symbol", "asset_type", "timeframe",
+            "action", "confidence", "risk_approved", "order_submitted",
+            "notional_usd", "entry_price", "stop_loss_price", "take_profit_price",
+            "rejection_reason", "sentiment_score", "sentiment_summary",
+        ]
+        display_cols = [c for c in base_cols if c in df.columns]
         st.dataframe(df[display_cols], width="stretch", hide_index=True)
-        st.download_button("⬇️ Export Audit Log (.csv)", data=df[display_cols].to_csv(index=False).encode("utf-8"), file_name="trading_audit_log.csv", mime="text/csv")
+        st.download_button(
+            "⬇️ Export Audit Log (.csv)",
+            data=df[display_cols].to_csv(index=False).encode("utf-8"),
+            file_name="trading_audit_log.csv",
+            mime="text/csv",
+        )
 
         st.subheader("🔍 Agent Rationale & Guardrail Details")
         for row in logs[:10]:
@@ -269,6 +280,11 @@ def render_live_telemetry_fragment() -> None:
                     st.warning(f"**Guardrail Note:** {row['rejection_reason']}")
                 if row["broker_order_id"]:
                     st.success(f"**Broker Order ID:** `{row['broker_order_id']}`")
+                if pd.notna(row.get("sentiment_score")):
+                    st.info(
+                        f"**Shadow Sentiment (Phase 6 Prep):** `{float(row['sentiment_score']):+.2f}` — "
+                        f"{row.get('sentiment_summary') or 'No summary'}"
+                    )
                 st.markdown(f"**Strategist Rationale:** {row['rationale']}")
 
 with tab_live:

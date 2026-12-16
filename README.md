@@ -37,7 +37,7 @@ This project addresses all three constraints with a **local-first, multi-agent p
 * **Unified Multi-Timeframe Stocks & Crypto Data Engine (`src/data.py`):** Normalizes equity (`SPY`, `NVDA`) and crypto (`BTC-USD` -> `BTC/USD`, `ETH/USD`, `SOL/USD`) tickers across `5m`, `15m`, `30m`, `1h`, and `1d` bar intervals with automatic `yfinance` lookback mapping (`INTERVAL_DEFAULT_PERIODS`) and deterministic indicators (`RSI-14`, `EMA-20/50/200`, `MACD`, `ATR-14`, volume ratio).
 * **Deterministic Risk Circuit Breakers & Macro Regime Gate (`src/risk.py`):** Enforces hard-coded Python guardrails before any order reaches the broker—including an `EMA-200` macro trend gate (blocking counter-trend buys below `EMA-200` and short entries above `EMA-200`), equity-only short bracket execution (matching Alpaca spot crypto long-only rules), asset-specific stop-loss floors (`3%` stocks / `5%` crypto), max 5% position sizing, 3-position concurrency cap, 2% daily drawdown kill-switch, 1.5x minimum Risk/Reward ratio, and 60-minute symbol cooldowns.
 * **Alpaca Paper Execution & 60-Second Crypto Software Brackets (`src/broker.py`, `src/runner.py`):** Submits equity bracket orders (`OrderClass.BRACKET` with server-side stop-loss and take-profit legs) and spot crypto GTC orders via `alpaca-py` (with `local_dry_run` fallback), paired with a `60-second` background software bracket monitor (`enforce_crypto_software_brackets`) that automatically flattens open crypto positions when stored `SL`/`TP` levels are breached.
-* **Idempotent SQLite Audit Ledger (`src/ledger.py`):** Tracks every evaluated candle (`UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)`) so scheduled restarts never double-trade and every decision is exportable to `.csv`.
+* **Idempotent SQLite Audit Ledger & Shadow Telemetry (`src/ledger.py`, `src/sentiment.py`):** Logs every evaluated candle (`UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)`) along with read-only point-in-time news/macro sentiment scores (`sentiment_score`, `sentiment_summary`) for Phase 6 validation, preventing duplicate orders on restart while keeping every decision exportable to `.csv`.
 * **Per-Symbol Backtest Optimizer & Strategy Notes (`src/backtest.py`, `src/optimizer.py`):** Evaluates candidate `StrategyParams` across a strict **70% Train / 30% Out-of-Sample Validation** split (accounting for `0.20%` round-trip fee/slippage drag) and persists independent per-symbol profiles and operator notes inside `data/best_strategy.json`.
 * **Two-Tab Streamlit Control & Live Stream UI (`app.py`):** Combines a **Live Paper Execution & Telemetry** view (in-app `BackgroundScheduler` auto-run toggle, optional `30s` live-stream fragment auto-refresh with `60s` cached chart fetches, decoupled chart/agent timeframes, live Alpaca positions, manual position flattening, active-trade Plotly candlestick overlays, and `.csv` audit exports) with a persistent **Strategy Optimizer & Backtest Lab** to inspect per-symbol profiles, edit Strategy Notes injected into `gemma4:12b`, and launch new optimization runs from the browser.
 ---
@@ -60,6 +60,9 @@ flowchart TD
     J <--> K["src/optimizer.py • LLM Parameter Search"]
     K --> L["data/best_strategy.json"]
     L -.-> C
+    M["News & Macro Feeds (Alpaca • yfinance • F&G)"] --> N["src/sentiment.py • Shadow Scorer (gemma4:12b)"]
+    N -. "Read-Only Telemetry" .-> F
+
 ```
 
 * 📖 **[Engineering Notes & Design Decisions](docs/ENGINEERING_NOTES.md)** — Deep dive into deterministic risk guardrails, LLM schema clamping, software brackets, fee-adjusted backtesting, and out-of-sample validation.
@@ -92,6 +95,8 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`, `SOL-USD`) and 2-year (`SPY`, `NV
   * [ ] **Plug-and-Play Specialist Agents:** Add, remove, or toggle custom specialist agents (e.g., *Volatility & Breakout Guard*, *Altcoin Momentum Specialist*) with asset-class scoping (`stock`, `crypto`, `all`).
   * [ ] **Portfolio Slot & Correlation Coordinator:** Batch-rank competing trade proposals when multiple assets trigger simultaneously so scarce position slots prioritize high Risk/Reward and low cross-asset correlation.
   * [ ] **VRAM-Aware Two-Stage Batch Inference:** Group Stage 1 (Analyst + Specialists) and Stage 2 (Strategist) passes across expanded watchlists (equities, altcoins, and high-volatility tiers) to minimize GPU model-swapping latency.
+  * [ ] **News & Social Sentiment Specialist (`src/sentiment.py`):** Currently collecting point-in-time Alpaca/Yahoo Finance headlines and Crypto Fear & Greed telemetry in **read-only shadow mode** inside SQLite without affecting live forward-test trades; will graduate to an active Specialist Agent with deterministic veto thresholds once out-of-sample data is validated.
+
 ---
 
 ## ⚙️ Local Setup
@@ -142,6 +147,7 @@ agentic-trading-assistant/
     ├── risk.py                 # Deterministic circuit breakers & EMA-200 regime gate
     ├── broker.py               # Alpaca Paper API & dry-run execution adapter
     ├── runner.py               # Autonomous cycle, 60s crypto SL/TP guard & APScheduler runner
+    ├── sentiment.py            # Point-in-time news/macro collector & shadow sentiment scorer
     ├── backtest.py             # Fee-adjusted historical bar simulator
     └── optimizer.py            # Per-symbol Train/Validation parameter search loop
 ```

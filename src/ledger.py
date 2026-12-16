@@ -44,10 +44,20 @@ class TradeLedger:
                     rationale TEXT,
                     raw_snapshot_json TEXT,
                     raw_proposal_json TEXT,
+                    sentiment_score REAL DEFAULT NULL,
+                    sentiment_summary TEXT DEFAULT NULL,
                     UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)
                 )
                 """
             )
+            for col_def in (
+                "sentiment_score REAL DEFAULT NULL",
+                "sentiment_summary TEXT DEFAULT NULL",
+            ):
+                try:
+                    conn.execute(f"ALTER TABLE cycle_logs ADD COLUMN {col_def}")
+                except sqlite3.OperationalError:
+                    pass  # Safely skips if the column was already added
             conn.commit()
 
     def was_candle_processed(
@@ -105,6 +115,8 @@ class TradeLedger:
         rationale: str = "",
         snapshot_payload: Optional[Dict[str, Any]] = None,
         proposal_payload: Optional[Dict[str, Any]] = None,
+        sentiment_score: Optional[float] = None,
+        sentiment_summary: Optional[str] = None,
     ) -> int:
         """Insert or update an audit record for a single autonomous evaluation cycle."""
         now_utc = datetime.now(timezone.utc).isoformat()
@@ -116,8 +128,9 @@ class TradeLedger:
                     action, confidence, risk_approved, rejection_reason,
                     order_submitted, broker_order_id, notional_usd,
                     entry_price, stop_loss_price, take_profit_price,
-                    rationale, raw_snapshot_json, raw_proposal_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    rationale, raw_snapshot_json, raw_proposal_json,
+                    sentiment_score, sentiment_summary
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(broker_symbol, timeframe, candle_timestamp_utc)
                 DO UPDATE SET
                     logged_at_utc = excluded.logged_at_utc,
@@ -133,7 +146,9 @@ class TradeLedger:
                     take_profit_price = excluded.take_profit_price,
                     rationale = excluded.rationale,
                     raw_snapshot_json = excluded.raw_snapshot_json,
-                    raw_proposal_json = excluded.raw_proposal_json
+                    raw_proposal_json = excluded.raw_proposal_json,
+                    sentiment_score = excluded.sentiment_score,
+                    sentiment_summary = excluded.sentiment_summary
                 """,
                 (
                     now_utc,
@@ -154,6 +169,8 @@ class TradeLedger:
                     rationale,
                     json.dumps(snapshot_payload) if snapshot_payload else None,
                     json.dumps(proposal_payload) if proposal_payload else None,
+                    sentiment_score,
+                    sentiment_summary,
                 ),
             )
             conn.commit()

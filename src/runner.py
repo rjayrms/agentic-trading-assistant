@@ -1,4 +1,5 @@
 import argparse
+import os
 from datetime import datetime, timezone
 from typing import List
 from apscheduler.schedulers.blocking import BlockingScheduler
@@ -9,6 +10,7 @@ from src.config import AssetConfig, DEFAULT_RISK_LIMITS, DEFAULT_WATCHLIST
 from src.data import fetch_market_snapshot
 from src.ledger import TradeLedger
 from src.risk import evaluate_trade_risk
+from src.sentiment import evaluate_shadow_sentiment
 
 
 def enforce_crypto_software_brackets(
@@ -102,6 +104,18 @@ def process_single_asset(
         decision=risk_decision,
     )
 
+    # Read-only shadow sentiment collection (Phase 6 prep — zero impact on trade execution)
+    candle_dt = datetime.fromisoformat(snapshot.candle_timestamp_utc.replace("Z", "+00:00"))
+    shadow = evaluate_shadow_sentiment(
+        broker_symbol=asset.broker_symbol,
+        yf_symbol=asset.data_symbol,
+        asset_type=asset.asset_type,
+        candle_timestamp_utc=candle_dt,
+        model_name=os.getenv("ANALYST_MODEL", "gemma4:12b"),
+        alpaca_key=os.getenv("APCA_API_KEY_ID") or os.getenv("ALPACA_API_KEY", ""),
+        alpaca_secret=os.getenv("APCA_API_SECRET_KEY") or os.getenv("ALPACA_SECRET_KEY", ""),
+    )
+
     ledger.log_cycle(
         broker_symbol=asset.broker_symbol,
         asset_type=asset.asset_type,
@@ -120,11 +134,14 @@ def process_single_asset(
         rationale=proposal.rationale,
         snapshot_payload=snapshot.model_dump(),
         proposal_payload=proposal.model_dump(),
+        sentiment_score=shadow.sentiment_score,
+        sentiment_summary=shadow.summary,
     )
 
     return (
         f"[OK] {asset.broker_symbol} | Action={proposal.action} (conf={proposal.confidence:.2f}) | "
-        f"Approved={risk_decision.approved} | Status={exec_result.status} ({exec_result.message})"
+        f"Approved={risk_decision.approved} | Status={exec_result.status} ({exec_result.message}) | "
+        f"ShadowSent={shadow.sentiment_score:+.2f}"
     )
 
 

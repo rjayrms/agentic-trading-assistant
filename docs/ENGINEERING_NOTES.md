@@ -87,6 +87,16 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Asset-Specific Stop-Loss Floors (`src/config.py`, `src/risk.py`):** Separated `default_stop_loss_pct` (`3%` for US stocks) from `crypto_stop_loss_pct` (`5%` for spot crypto) so volatile crypto entries have room to absorb normal intraday noise while maintaining a strict hard stop floor.
   * **Deterministic Software Bracket Monitor (`src/ledger.py`, `src/runner.py`, `app.py`):** Added `get_latest_executed_trade()` in SQLite and `enforce_crypto_software_brackets()` running every `60 seconds` in `APScheduler` (as well as prior to each autonomous cycle) to automatically close any open crypto position the moment live price crosses its stored `stop_loss_price` or `take_profit_price`.
   * **Active-Trade Chart Overlay (`app.py`):** Updated the Plotly candlestick overlay to pin horizontal `Entry`, `SL`, and `TP` lines directly to the active executed trade whenever a position is held, preventing later `HOLD` reference levels from masking true exit thresholds.
+  
+---
+
+## 10. Shadow-Mode Sentiment Telemetry & Point-in-Time Integrity (Phase 6 Prep)
+
+* **Problem:** Injecting live news or social sentiment directly into an active paper-trading run introduces two engineering risks: (1) **Baseline Drift**, because the current 70/30 out-of-sample backtest benchmarks were validated strictly on closed-candle OHLCV and technical indicators (`EMA-200`, `RSI-14`, `MACD`), so altering the Strategist's inputs mid-forward-test breaks apples-to-apples comparison between live paper fills and historical validation; and (2) **Look-Ahead Bias**, as free historical social feeds rarely preserve exact intraday publication timestamps.
+* **Design Solution:**
+  * **Read-Only Shadow Collector (`src/sentiment.py`):** Evaluates point-in-time financial headlines via Alpaca `NewsClient` (with `yfinance` and Crypto Fear & Greed Index fallbacks) filtered strictly at or before `candle_timestamp_utc`.
+  * **Bounded Pydantic Scoring (`gemma4:12b`):** Converts raw headlines into a validated `SentimentSnapshot` (`sentiment_score` in `[-1.0, +1.0]`, `catalyst_type`, `headline_count`, and a 1-sentence `summary`) at `temperature=0.0`.
+  * **Zero Execution Coupling (`src/runner.py`, `src/ledger.py`, `app.py`):** Persists `sentiment_score` and `sentiment_summary` into `cycle_logs` (with backward-compatible SQLite `ALTER TABLE` migration) and surfaces them inside the Streamlit audit log expander and `.csv` export while leaving `run_strategist_agent()` and `evaluate_trade_risk()` untouched until sufficient shadow data is collected for Phase 6 validation.
 
 
 
