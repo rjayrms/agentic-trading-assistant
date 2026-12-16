@@ -87,7 +87,7 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`, `SOL-USD`) and 2-year (`SPY`, `NV
 * [x] **Phase 3 — Broker, Software Brackets & Scheduler:** Alpaca Paper bracket/GTC execution, `60s` software SL/TP monitor for spot crypto, dry-run fallback, and `APScheduler` runner (`broker.py`, `runner.py`).
 * [x] **Phase 4 — Monitoring & Live Stream UI:** Streamlit dashboard with live positions, decoupled chart/agent timeframes, `30s` live-stream fragment auto-refresh, active-trade Plotly candlestick overlays, and `.csv` audit exports (`app.py`).
 * [x] **Phase 5 — Backtester & Strategy Optimizer:** Fee-adjusted 70/30 train/validation simulator, per-symbol strategy storage, and human-in-the-loop Strategy Notes (`backtest.py`, `optimizer.py`).
-* [ ] **Phase 6 (v3 Planned) — Modular Multi-LLM Studio & Portfolio Scaling:**
+* [ ] **Phase 6 (Planned) — Modular Multi-LLM Studio & Portfolio Scaling:**
   * [ ] **Dynamic Ollama Model Router (`data/agent_config.json`):** Select locally pulled Ollama models per role (`Analyst`, `Strategist`, `Portfolio Coordinator`) directly from the UI and log `models_used` in SQLite for A/B benchmarking.
   * [ ] **Plug-and-Play Specialist Agents:** Add, remove, or toggle custom specialist agents (e.g., *Volatility & Breakout Guard*, *Altcoin Momentum Specialist*) with asset-class scoping (`stock`, `crypto`, `all`).
   * [ ] **Portfolio Slot & Correlation Coordinator:** Batch-rank competing trade proposals when multiple assets trigger simultaneously so scarce position slots prioritize high Risk/Reward and low cross-asset correlation.
