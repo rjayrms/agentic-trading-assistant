@@ -173,14 +173,24 @@ def render_live_telemetry_section():
         chart_col1, chart_col2 = st.columns([2, 1])
 
         with chart_col1:
-            selected_asset = st.selectbox(
-                "Select Asset to Inspect",
-                options=DEFAULT_WATCHLIST,
-                format_func=lambda a: f"{a.broker_symbol} ({a.asset_type})",
-                key="live_asset_select",
-            )
-            chart_period = "5d" if timeframe in ("5m", "15m") else ("14d" if timeframe in ("30m", "1h") else "6mo")
-            hist = get_cached_chart_history(selected_asset.data_symbol, chart_period, timeframe).copy()
+            c_sel1, c_sel2 = st.columns([3, 1])
+            with c_sel1:
+                selected_asset = st.selectbox(
+                    "Select Asset to Inspect",
+                    options=DEFAULT_WATCHLIST,
+                    format_func=lambda a: f"{a.broker_symbol} ({a.asset_type})",
+                    key="live_asset_select",
+                )
+            with c_sel2:
+                chart_timeframe = st.selectbox(
+                    "Chart Interval",
+                    options=["5m", "15m", "30m", "1h", "1d"],
+                    index=0,
+                    key="live_chart_tf",
+                )
+
+            chart_period = "5d" if chart_timeframe in ("5m", "15m") else ("14d" if chart_timeframe in ("30m", "1h") else "6mo")
+            hist = get_cached_chart_history(selected_asset.data_symbol, chart_period, chart_timeframe).copy()
 
             if not hist.empty:
                 hist["EMA_20"] = hist["Close"].ewm(span=20, adjust=False).mean()
@@ -201,7 +211,7 @@ def render_live_telemetry_section():
                     if latest["take_profit_price"] is not None:
                         fig.add_hline(y=latest["take_profit_price"], line_dash="dash", line_color="#00CC96", annotation_text=f"TP (${latest['take_profit_price']:,.2f})")
 
-                fig.update_layout(height=420, margin=dict(l=10, r=10, t=30, b=10), xaxis_rangeslider_visible=False, template="plotly_dark", title=f"{selected_asset.broker_symbol} ({timeframe})")
+                fig.update_layout(height=420, margin=dict(l=10, r=10, t=30, b=10), xaxis_rangeslider_visible=False, template="plotly_dark", title=f"{selected_asset.broker_symbol} ({chart_timeframe})")
                 st.plotly_chart(fig, width="stretch")
 
         with chart_col2:
