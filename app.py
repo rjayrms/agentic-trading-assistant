@@ -4,6 +4,7 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 from apscheduler.schedulers.background import BackgroundScheduler
+from datetime import datetime, timezone
 
 from src.broker import BrokerAdapter
 from src.config import DEFAULT_RISK_LIMITS, DEFAULT_WATCHLIST, MODELS, SETTINGS
@@ -24,8 +25,19 @@ st.set_page_config(
 
 @st.cache_resource
 def get_background_scheduler() -> BackgroundScheduler:
-    """Singleton background scheduler that persists cleanly across Streamlit reruns."""
+    """Singleton background scheduler that starts with Auto-Run enabled and runs immediately on launch."""
     sched = BackgroundScheduler(timezone="UTC")
+    sched.add_job(
+        run_autonomous_cycle,
+        trigger="interval",
+        minutes=60,
+        id="auto_cycle",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        next_run_time=datetime.now(timezone.utc),
+        kwargs={"timeframe": "1h"},
+    )
     sched.start()
     return sched
 
