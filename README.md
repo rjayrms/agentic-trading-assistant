@@ -9,7 +9,7 @@ A local-first, autonomous paper-trading and backtesting system for **US Equities
 ## 🖥️ Dashboard Previews
 
 ### Live Paper Execution & Market Telemetry
-![Live Paper Execution & Market Telemetry](docs/ui_live_telemetry.png)
+![Live Paper Execution & Market Telemetry](docs/ui_live_telemetry1.png)
 
 ### Autonomous Cycle Audit Log & Agent Rationale
 ![Autonomous Cycle Audit Log & Agent Rationale](docs/ui_audit_log.png)
@@ -122,7 +122,7 @@ agentic-trading-assistant/
 ├── requirements.txt            # Python dependencies
 ├── docs/
 │   ├── ENGINEERING_NOTES.md    # Architectural trade-offs & benchmark analysis
-│   ├── ui_live_telemetry.png   # Live paper execution & candlestick chart preview
+│   ├── ui_live_telemetry1.png  # Live paper execution & candlestick chart preview
 │   ├── ui_audit_log.png        # SQLite cycle audit log & rationale preview
 │   └── ui_optimizer_lab.png    # Per-symbol strategy optimizer & notes preview
 ├── data/
