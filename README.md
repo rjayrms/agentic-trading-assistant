@@ -34,7 +34,7 @@ This project addresses all three constraints with a **local-first, multi-agent p
 ## 🎯 Key Features
 
 * **100% Local & Configurable Multi-Agent Reasoning (`src/agents.py`):** Decouples **Analyst** (market regime & momentum synthesis) and **Strategist** (`BUY`/`SELL`/`HOLD` JSON proposals) roles via **Ollama** (`gemma4:12b`, `temperature=0.0`), with per-role model routing ready for multi-model scaling.
-* **Unified Multi-Timeframe Stocks & Crypto Data Engine (`src/data.py`):** Normalizes equity (`SPY`, `NVDA`) and crypto (`BTC-USD` -> `BTC/USD`) tickers across `5m`, `15m`, `30m`, `1h`, and `1d` bar intervals with automatic `yfinance` lookback mapping (`INTERVAL_DEFAULT_PERIODS`) and deterministic indicators (`RSI-14`, `EMA-20/50`, `MACD`, `ATR-14`, volume ratio).
+* **Unified Multi-Timeframe Stocks & Crypto Data Engine (`src/data.py`):** Normalizes equity (`SPY`, `NVDA`) and crypto (`BTC-USD` -> `BTC/USD`, `ETH/USD`, `SOL/USD`) tickers across `5m`, `15m`, `30m`, `1h`, and `1d` bar intervals with automatic `yfinance` lookback mapping (`INTERVAL_DEFAULT_PERIODS`) and deterministic indicators (`RSI-14`, `EMA-20/50/200`, `MACD`, `ATR-14`, volume ratio).
 * **Deterministic Risk Circuit Breakers & Macro Regime Gate (`src/risk.py`):** Enforces hard-coded Python guardrails before any order reaches the broker—including an `EMA-200` macro trend gate (blocking counter-trend buys below `EMA-200` and short entries above `EMA-200`), equity-only short bracket execution (matching Alpaca spot crypto long-only rules), max 5% position sizing, 3-position concurrency cap, 2% daily drawdown kill-switch, 1.5x minimum Risk/Reward ratio, and 60-minute symbol cooldowns.
 * **Alpaca Paper Execution & Local Dry-Run Fallback (`src/broker.py`):** Submits equity bracket orders (`OrderClass.BRACKET` with server-side stop-loss and take-profit legs) and crypto GTC orders via `alpaca-py`, automatically falling back to `local_dry_run` simulation when API keys are omitted.
 * **Idempotent SQLite Audit Ledger (`src/ledger.py`):** Tracks every evaluated candle (`UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)`) so scheduled restarts never double-trade and every decision is exportable to `.csv`.
@@ -115,8 +115,26 @@ streamlit run app.py
 
 ```text
 agentic-trading-assistant/
-├── app.py              # Streamlit & Plotly monitoring dashboard
-├── requirements.txt    # Python dependencies
-├── data/               # best_strategy.json & local SQLite ledger (gitignored)
-└── src/                # config, data, ledger, agents, risk, broker, runner, backtest, optimizer
+├── app.py                      # Two-tab Streamlit & Plotly dashboard + Auto-Run scheduler
+├── launch_trading_app.bat      # One-click Windows desktop launcher (binds 0.0.0.0)
+├── requirements.txt            # Python dependencies
+├── docs/
+│   ├── ENGINEERING_NOTES.md    # Architectural trade-offs & benchmark analysis
+│   ├── ui_live_telemetry.png   # Live paper execution & candlestick chart preview
+│   ├── ui_audit_log.png        # SQLite cycle audit log & rationale preview
+│   └── ui_optimizer_lab.png    # Per-symbol strategy optimizer & notes preview
+├── data/
+│   ├── best_strategy.json      # Per-symbol learned parameters & operator strategy notes
+│   └── trade_ledger.db         # Local SQLite audit database (gitignored)
+└── src/
+    ├── config.py               # Env settings, 5-asset watchlist, models & risk limits
+    ├── data.py                 # Unified stock/crypto OHLCV & indicator fetcher (EMA-200)
+    ├── ledger.py               # SQLite audit log & candle deduplication
+    ├── agents.py               # Ollama Analyst & Strategist JSON agents
+    ├── risk.py                 # Deterministic circuit breakers & EMA-200 regime gate
+    ├── broker.py               # Alpaca Paper API & dry-run execution adapter
+    ├── runner.py               # Autonomous cycle & APScheduler orchestrator
+    ├── backtest.py             # Fee-adjusted historical bar simulator
+    └── optimizer.py            # Per-symbol Train/Validation parameter search loop
 ```
+
