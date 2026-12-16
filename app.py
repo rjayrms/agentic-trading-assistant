@@ -216,8 +216,7 @@ def render_live_telemetry_section():
                 fig.add_trace(go.Scatter(x=plot_df.index, y=plot_df["EMA_50"], mode="lines", name="EMA 50", line=dict(color="#FFA15A", width=1.5)))
 
                 active_trade = ledger.get_latest_executed_trade(selected_asset.broker_symbol)
-                matching_logs = [r for r in logs if r["broker_symbol"] == selected_asset.broker_symbol and r["entry_price"] is not None]
-                target_row = active_trade if (active_trade and selected_asset.broker_symbol in acct.held_symbols) else (matching_logs[0] if matching_logs else None)
+                target_row = active_trade if (active_trade and selected_asset.broker_symbol in acct.held_symbols) else None
 
                 if target_row:
                     fig.add_hline(y=target_row["entry_price"], line_dash="dot", line_color="#636EFA", annotation_text=f"Entry (${target_row['entry_price']:,.2f})")
