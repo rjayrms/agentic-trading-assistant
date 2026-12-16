@@ -97,16 +97,20 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Read-Only Shadow Collector (`src/sentiment.py`):** Evaluates point-in-time financial headlines via Alpaca `NewsClient` (with `yfinance` and Crypto Fear & Greed Index fallbacks) filtered strictly at or before `candle_timestamp_utc`.
   * **Bounded Pydantic Scoring (`gemma4:12b`):** Converts raw headlines into a validated `SentimentSnapshot` (`sentiment_score` in `[-1.0, +1.0]`, `catalyst_type`, `headline_count`, and a 1-sentence `summary`) at `temperature=0.0`.
   * **Zero Execution Coupling (`src/runner.py`, `src/ledger.py`, `app.py`):** Persists `sentiment_score` and `sentiment_summary` into `cycle_logs` (with backward-compatible SQLite `ALTER TABLE` migration) and surfaces them inside the Streamlit audit log expander and `.csv` export while leaving `run_strategist_agent()` and `evaluate_trade_risk()` untouched until sufficient shadow data is collected for Phase 6 validation.
-  
+
 ---
 
-## 11. Planned Phase 6 Architecture: Deterministic Arbitration & Reproducibility
+## 11. Planned Phase 6 Architecture: Deterministic Arbitration, Pyramiding Guards & Reproducibility
 
-* **Problem:** Scaling from a single-LLM loop to multiple specialist agents and configurable models introduces three engineering challenges: (1) **Resource Contention & Pyramiding**, where multiple assets trigger simultaneously or re-enter after a cooldown window expires, potentially over-concentrating capital in correlated assets; (2) **Non-Deterministic Allocation**, if an LLM is allowed to arbitrate final portfolio weights; and (3) **Audit Drift**, where changing models, prompts, or strategy JSON parameters makes historical live fills difficult to reproduce.
+* **Problem:** Scaling from a single-LLM loop to multiple specialist agents and configurable models introduces three engineering challenges: (1) **Resource Contention & Position Pyramiding**, where multiple assets trigger simultaneously or re-enter after a cooldown window expires; (2) **Non-Deterministic Allocation**, if an LLM is allowed to arbitrate final portfolio weights; and (3) **Audit Drift**, where changing models, prompts, or strategy JSON parameters makes historical live fills difficult to reproduce.
+  * *Empirical Forward-Test Observation (December 16, 2026):* During live paper forward testing on `1h` bars, `evaluate_trade_risk()` validated individual order notional (`<= 5%` of equity) and open symbol count (`2 / 3`), but did not inspect cumulative market value already held in a ticker. Once the `60-minute` symbol cooldown expired during a persistent bearish `EMA-200` regime, consecutive hourly cycles stacked three separate short tranches on both `NVDA` (`-123` shares / `$14,798.75`, ~`14.8%` of equity) and `SPY` (`-21` shares / `$14,550.69`, ~`14.6%` of equity)—reaching ~`29.4%` combined short exposure.
 * **Design Solution:**
-  * **Deterministic Portfolio Coordinator:** Even when specialist agents enrich market context, final slot allocation will remain strictly deterministic—ranking simultaneous proposals by Risk/Reward ratio, enforcing cumulative per-symbol exposure caps (blocking unintended pyramiding), and filtering high cross-asset correlation.
-  * **Full Execution Reproducibility Snapshots:** Extend SQLite audit records (`cycle_logs`) to persist `models_used` (exact Ollama model tags), active `best_strategy.json` parameter snapshots, and `DEFAULT_RISK_LIMITS` per cycle so every live decision is fully traceable.
+  * **Cumulative Per-Symbol Exposure Cap & Same-Direction Pyramiding Guard (`src/risk.py`, `src/coordinator.py`):** Enforce `abs(existing_notional) + new_notional <= max_position_pct * equity` (`5%` total per symbol) and reject new entries when `broker_symbol` already holds an open position in the same direction.
+  * **Deterministic Portfolio Coordinator:** Keep final slot allocation strictly deterministic—ranking simultaneous proposals by Risk/Reward ratio and filtering high cross-asset correlation.
+  * **Full Execution Reproducibility & Tri-State Risk Audits (`src/ledger.py`, `src/broker.py`):** Persist immutable `decision_id` UUIDs, deterministic `client_order_id` keys, `models_used`, active `best_strategy.json` parameters, `DEFAULT_RISK_LIMITS`, and structured Python check outcomes (`PASS` / `FAIL` / `NOT_APPLICABLE` with observed vs. permitted values) per cycle.
   * **Fail-Safe State Reconciliation:** Harden software-based crypto bracket monitoring (`enforce_crypto_software_brackets`) with startup reconciliation and stale-quote checks to ensure open positions recover cleanly after network or process interruptions.
+
+
 
 
 
