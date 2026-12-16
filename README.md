@@ -11,8 +11,11 @@ A local-first, autonomous paper-trading and backtesting system for **US Equities
 ### Live Paper Execution & Market Telemetry
 ![Live Paper Execution & Market Telemetry](docs/ui_live_telemetry.png)
 
-### Strategy Optimizer & Backtest Lab
-![Strategy Optimizer & Backtest Lab](docs/ui_optimizer_lab.png)
+### Autonomous Cycle Audit Log & Agent Rationale
+![Autonomous Cycle Audit Log & Agent Rationale](docs/ui_audit_log.png)
+
+### Per-Symbol Strategy Optimizer & Backtest Lab
+![Per-Symbol Strategy Optimizer & Backtest Lab](docs/ui_optimizer_lab.png)
 
 ---
 
