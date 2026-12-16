@@ -35,12 +35,11 @@ This project addresses all three constraints with a **local-first, multi-agent p
 
 * **100% Local & Configurable Multi-Agent Reasoning (`src/agents.py`):** Decouples **Analyst** (market regime & momentum synthesis) and **Strategist** (`BUY`/`SELL`/`HOLD` JSON proposals) roles via **Ollama** (`gemma4:12b`, `temperature=0.0`), with per-role model routing ready for multi-model scaling.
 * **Unified Multi-Timeframe Stocks & Crypto Data Engine (`src/data.py`):** Normalizes equity (`SPY`, `NVDA`) and crypto (`BTC-USD` -> `BTC/USD`, `ETH/USD`, `SOL/USD`) tickers across `5m`, `15m`, `30m`, `1h`, and `1d` bar intervals with automatic `yfinance` lookback mapping (`INTERVAL_DEFAULT_PERIODS`) and deterministic indicators (`RSI-14`, `EMA-20/50/200`, `MACD`, `ATR-14`, volume ratio).
-* **Deterministic Risk Circuit Breakers & Macro Regime Gate (`src/risk.py`):** Enforces hard-coded Python guardrails before any order reaches the broker—including an `EMA-200` macro trend gate (blocking counter-trend buys below `EMA-200` and short entries above `EMA-200`), equity-only short bracket execution (matching Alpaca spot crypto long-only rules), max 5% position sizing, 3-position concurrency cap, 2% daily drawdown kill-switch, 1.5x minimum Risk/Reward ratio, and 60-minute symbol cooldowns.
-* **Alpaca Paper Execution & Local Dry-Run Fallback (`src/broker.py`):** Submits equity bracket orders (`OrderClass.BRACKET` with server-side stop-loss and take-profit legs) and crypto GTC orders via `alpaca-py`, automatically falling back to `local_dry_run` simulation when API keys are omitted.
+* **Deterministic Risk Circuit Breakers & Macro Regime Gate (`src/risk.py`):** Enforces hard-coded Python guardrails before any order reaches the broker—including an `EMA-200` macro trend gate (blocking counter-trend buys below `EMA-200` and short entries above `EMA-200`), equity-only short bracket execution (matching Alpaca spot crypto long-only rules), asset-specific stop-loss floors (`3%` stocks / `5%` crypto), max 5% position sizing, 3-position concurrency cap, 2% daily drawdown kill-switch, 1.5x minimum Risk/Reward ratio, and 60-minute symbol cooldowns.
+* **Alpaca Paper Execution & 60-Second Crypto Software Brackets (`src/broker.py`, `src/runner.py`):** Submits equity bracket orders (`OrderClass.BRACKET` with server-side stop-loss and take-profit legs) and spot crypto GTC orders via `alpaca-py` (with `local_dry_run` fallback), paired with a `60-second` background software bracket monitor (`enforce_crypto_software_brackets`) that automatically flattens open crypto positions when stored `SL`/`TP` levels are breached.
 * **Idempotent SQLite Audit Ledger (`src/ledger.py`):** Tracks every evaluated candle (`UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)`) so scheduled restarts never double-trade and every decision is exportable to `.csv`.
 * **Per-Symbol Backtest Optimizer & Strategy Notes (`src/backtest.py`, `src/optimizer.py`):** Evaluates candidate `StrategyParams` across a strict **70% Train / 30% Out-of-Sample Validation** split (accounting for `0.20%` round-trip fee/slippage drag) and persists independent per-symbol profiles and operator notes inside `data/best_strategy.json`.
-* **Two-Tab Streamlit Control & Auto-Run UI (`app.py`):** Combines a **Live Paper Execution & Telemetry** view (in-app `BackgroundScheduler` auto-run toggle, live Alpaca positions, manual position flattening, Plotly candlestick + EMA + trade-level overlays, and `.csv` audit exports) with an interactive **Strategy Optimizer & Backtest Lab** to inspect per-symbol profiles, edit Strategy Notes injected into `gemma4:12b`, and launch new optimization runs from the browser.
-
+* **Two-Tab Streamlit Control & Live Stream UI (`app.py`):** Combines a **Live Paper Execution & Telemetry** view (in-app `BackgroundScheduler` auto-run toggle, optional `30s` live-stream fragment auto-refresh with `60s` cached chart fetches, decoupled chart/agent timeframes, live Alpaca positions, manual position flattening, active-trade Plotly candlestick overlays, and `.csv` audit exports) with a persistent **Strategy Optimizer & Backtest Lab** to inspect per-symbol profiles, edit Strategy Notes injected into `gemma4:12b`, and launch new optimization runs from the browser.
 ---
 
 ## 🏗️ System Architecture
@@ -53,21 +52,23 @@ flowchart TD
     D -- "Approved" --> E["src/broker.py • Alpaca Paper / Dry-Run"]
     D -- "Rejected / Hold" --> F[("src/ledger.py • SQLite Audit Log")]
     E --> F
-    F --> G["app.py • Streamlit & Plotly Dashboard"]
+    E -. "60s SL/TP Guard" .-> G["src/runner.py • Software Bracket Monitor"]
+    G --> E
+    F --> H["app.py • Streamlit & Plotly Dashboard"]
 
-    H["Historical OHLCV (70% Train / 30% Val)"] --> I["src/backtest.py • Fee-Adjusted Simulator"]
-    I <--> J["src/optimizer.py • LLM Parameter Search"]
-    J --> K["data/best_strategy.json"]
-    K -.-> C
+    I["Historical OHLCV (70% Train / 30% Val)"] --> J["src/backtest.py • Fee-Adjusted Simulator"]
+    J <--> K["src/optimizer.py • LLM Parameter Search"]
+    K --> L["data/best_strategy.json"]
+    L -.-> C
 ```
 
-* 📖 **[Engineering Notes & Design Decisions](docs/ENGINEERING_NOTES.md)** — Deep dive into deterministic risk guardrails, LLM schema clamping, fee-adjusted backtesting, and out-of-sample validation.
+* 📖 **[Engineering Notes & Design Decisions](docs/ENGINEERING_NOTES.md)** — Deep dive into deterministic risk guardrails, LLM schema clamping, software brackets, fee-adjusted backtesting, and out-of-sample validation.
 
 ---
 
 ## 📊 Backtest & Optimization Benchmarks
 
-Evaluated across 1-year (`BTC-USD`, `ETH-USD`) and 2-year (`SPY`, `NVDA`) hourly (`1h`) bars using a strict **70% In-Sample (Train) / 30% Out-of-Sample (Validation)** split with `0.10%` simulated fee/slippage per side (`0.20%` round-trip):
+Evaluated across 1-year (`BTC-USD`, `ETH-USD`, `SOL-USD`) and 2-year (`SPY`, `NVDA`) hourly (`1h`) bars using a strict **70% In-Sample (Train) / 30% Out-of-Sample (Validation)** split with `0.10%` simulated fee/slippage per side (`0.20%` round-trip):
 
 | Asset | Baseline Out-of-Sample Return (Long-Only, No EMA-200) | New Out-of-Sample Return (`EMA-200` + Equity Shorts) | New Out-of-Sample Profit Factor | Validation Status |
 | :--- | :--- | :--- | :--- | :--- |
@@ -77,15 +78,20 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`) and 2-year (`SPY`, `NVDA`) hourly
 | **`ETH-USD` (`1y @ 1h`)** | `-1.34%` (`0.00` PF, 10 trades) | **`-0.48%`** (`0.48%` max DD, 6 trades) | `0.33` | ⚠️ Holdout loss cut **64%** (long-only spot) |
 | **`SOL-USD` (`1y @ 1h`)** | N/A (Added in v2) | **`-0.46%`** (`+2.14%` Train, `1.70` Train PF) | `0.34` | ⚠️ Strong Train PF (`1.70`); capped holdout DD (`0.46%`) |
 
+---
 
 ## 🚀 Roadmap & Progress
 
 * [x] **Phase 1 — Data & Audit Foundation:** Multi-asset OHLCV engine and idempotent SQLite ledger (`config.py`, `data.py`, `ledger.py`).
-* [x] **Phase 2 — Multi-Agent Reasoning & Guardrails:** Pydantic-enforced `gemma4:12b` agents and deterministic risk circuit breakers (`agents.py`, `risk.py`).
-* [x] **Phase 3 — Broker & Scheduler:** Alpaca Paper bracket/GTC execution, dry-run fallback, and `APScheduler` runner (`broker.py`, `runner.py`).
-* [x] **Phase 4 — Monitoring UI:** Streamlit dashboard with live positions, Plotly candlestick overlays, and `.csv` audit exports (`app.py`).
-* [x] **Phase 5 — Backtester & Strategy Optimizer:** Fee-adjusted 70/30 train/validation simulator and LLM-guided parameter search (`backtest.py`, `optimizer.py`).
-
+* [x] **Phase 2 — Multi-Agent Reasoning & Guardrails:** Pydantic-enforced `gemma4:12b` agents, `EMA-200` regime filter, equity-only shorting, and asset-class stop floors (`agents.py`, `risk.py`).
+* [x] **Phase 3 — Broker, Software Brackets & Scheduler:** Alpaca Paper bracket/GTC execution, `60s` software SL/TP monitor for spot crypto, dry-run fallback, and `APScheduler` runner (`broker.py`, `runner.py`).
+* [x] **Phase 4 — Monitoring & Live Stream UI:** Streamlit dashboard with live positions, decoupled chart/agent timeframes, `30s` live-stream fragment auto-refresh, active-trade Plotly candlestick overlays, and `.csv` audit exports (`app.py`).
+* [x] **Phase 5 — Backtester & Strategy Optimizer:** Fee-adjusted 70/30 train/validation simulator, per-symbol strategy storage, and human-in-the-loop Strategy Notes (`backtest.py`, `optimizer.py`).
+* [ ] **Phase 6 (v3 Planned) — Modular Multi-LLM Studio & Portfolio Scaling:**
+  * [ ] **Dynamic Ollama Model Router (`data/agent_config.json`):** Select locally pulled Ollama models per role (`Analyst`, `Strategist`, `Portfolio Coordinator`) directly from the UI and log `models_used` in SQLite for A/B benchmarking.
+  * [ ] **Plug-and-Play Specialist Agents:** Add, remove, or toggle custom specialist agents (e.g., *Volatility & Breakout Guard*, *Altcoin Momentum Specialist*) with asset-class scoping (`stock`, `crypto`, `all`).
+  * [ ] **Portfolio Slot & Correlation Coordinator:** Batch-rank competing trade proposals when multiple assets trigger simultaneously so scarce position slots prioritize high Risk/Reward and low cross-asset correlation.
+  * [ ] **VRAM-Aware Two-Stage Batch Inference:** Group Stage 1 (Analyst + Specialists) and Stage 2 (Strategist) passes across expanded watchlists (equities, altcoins, and high-volatility tiers) to minimize GPU model-swapping latency.
 ---
 
 ## ⚙️ Local Setup
@@ -117,7 +123,7 @@ streamlit run app.py
 
 ```text
 agentic-trading-assistant/
-├── app.py                      # Two-tab Streamlit & Plotly dashboard + Auto-Run scheduler
+├── app.py                      # Two-tab Streamlit & Plotly dashboard + Auto-Run & Live Stream UI
 ├── launch_trading_app.bat      # One-click Windows desktop launcher (binds 0.0.0.0)
 ├── requirements.txt            # Python dependencies
 ├── docs/
@@ -126,17 +132,16 @@ agentic-trading-assistant/
 │   ├── ui_audit_log.png        # SQLite cycle audit log & rationale preview
 │   └── ui_optimizer_lab.png    # Per-symbol strategy optimizer & notes preview
 ├── data/
-│   ├── best_strategy.json      # Per-symbol learned parameters & operator strategy notes
+│   ├── best_strategy.json      # Per-symbol learned parameters & operator strategy notes (gitignored)
 │   └── trade_ledger.db         # Local SQLite audit database (gitignored)
 └── src/
-    ├── config.py               # Env settings, 5-asset watchlist, models & risk limits
+    ├── config.py               # Env settings, 5-asset watchlist, models & 3%/5% risk limits
     ├── data.py                 # Unified stock/crypto OHLCV & indicator fetcher (EMA-200)
-    ├── ledger.py               # SQLite audit log & candle deduplication
+    ├── ledger.py               # SQLite audit log, candle deduplication & active-trade lookup
     ├── agents.py               # Ollama Analyst & Strategist JSON agents
     ├── risk.py                 # Deterministic circuit breakers & EMA-200 regime gate
     ├── broker.py               # Alpaca Paper API & dry-run execution adapter
-    ├── runner.py               # Autonomous cycle & APScheduler orchestrator
+    ├── runner.py               # Autonomous cycle, 60s crypto SL/TP guard & APScheduler runner
     ├── backtest.py             # Fee-adjusted historical bar simulator
     └── optimizer.py            # Per-symbol Train/Validation parameter search loop
 ```
-
