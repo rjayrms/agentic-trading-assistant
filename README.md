@@ -96,6 +96,8 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`, `SOL-USD`) and 2-year (`SPY`, `NV
   * [ ] **Deterministic Portfolio Slot & Correlation Coordinator:** Batch-rank competing trade proposals deterministically when multiple assets trigger simultaneously so scarce position slots prioritize high Risk/Reward, enforce per-symbol cumulative exposure caps (preventing unintended pyramiding across cooldown windows), and limit cross-asset correlation.
   * [ ] **VRAM-Aware Two-Stage Batch Inference:** Group Stage 1 (Analyst + Specialists) and Stage 2 (Strategist) passes across expanded watchlists (equities, altcoins, and high-volatility tiers) to minimize GPU model-swapping latency.
   * [ ] **News & Social Sentiment Specialist + Live Catalyst Feed (`src/sentiment.py`, `app.py`):** Currently collecting point-in-time Alpaca/Yahoo Finance headlines and Crypto Fear & Greed telemetry in **read-only shadow mode** inside SQLite without affecting live forward-test trades; will graduate to a gated Specialist Agent with deterministic veto thresholds alongside a cached live news/sentiment feed panel in Streamlit once out-of-sample shadow data is validated.
+  * [ ] **Overnight `GTC` Brackets & Universal Software Backstop (`src/broker.py`, `src/runner.py`):** Upgrade equity bracket orders from `TimeInForce.DAY` to `TimeInForce.GTC` so child stop-loss/take-profit legs survive overnight closes, paired with a universal 60-second software bracket monitor covering both equities and spot crypto.
+
 
 ---
 

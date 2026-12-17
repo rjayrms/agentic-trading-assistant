@@ -110,6 +110,17 @@ This document outlines the architectural trade-offs, failure modes encountered d
   * **Deterministic Portfolio Coordinator:** Keep final slot allocation strictly deterministic—ranking simultaneous proposals by Risk/Reward ratio and filtering high cross-asset correlation.
   * **Full Execution Reproducibility & Tri-State Risk Audits (`src/ledger.py`, `src/broker.py`):** Persist immutable `decision_id` UUIDs, deterministic `client_order_id` keys, `models_used`, active `best_strategy.json` parameters, `DEFAULT_RISK_LIMITS`, and structured Python check outcomes (`PASS` / `FAIL` / `NOT_APPLICABLE` with observed vs. permitted values) per cycle.
   * **Fail-Safe State Reconciliation:** Harden software-based crypto bracket monitoring (`enforce_crypto_software_brackets`) with startup reconciliation and stale-quote checks to ensure open positions recover cleanly after network or process interruptions.
+  
+  ---
+
+## 12. Overnight Equity Bracket Expiration (`TimeInForce.DAY` vs. `GTC`) & Universal Software Backstop
+
+* **Problem:** During live paper forward testing (December 16–17, 2026), an open short position in `SPY` (`-21` shares at `$692.25` average entry) breached its `$714.38` stop-loss level on the following morning (`$715.83`), yet the server-side stop-loss leg did not execute. Inspection of `src/broker.py` (`execute_order`) revealed that US equity bracket orders (`OrderClass.BRACKET`) were submitted with `time_in_force=TimeInForce.DAY`. While the parent `MarketOrderRequest` filled intraday, its attached `StopLossRequest` and `TakeProfitRequest` child legs automatically expired at the 4:00 PM ET market close—leaving any multi-day equity position without server-side exit protection at the next market open. Additionally, `enforce_crypto_software_brackets()` in `src/runner.py` only monitored `CRYPTO` positions.
+* **Design Solution (Queued for Phase 6):**
+  * **Good-Til-Canceled (`TimeInForce.GTC`) Equity Brackets (`src/broker.py`):** Update equity `MarketOrderRequest` bracket submissions from `TimeInForce.DAY` to `TimeInForce.GTC` so server-side stop-loss and take-profit legs persist across overnight sessions until triggered or canceled.
+  * **Universal Software Bracket Monitor (`src/runner.py`):** Generalize `enforce_crypto_software_brackets()` into `enforce_software_brackets()` covering both long/short US equities (during regular market hours) and spot crypto (24/7) as a deterministic secondary safety net alongside broker-side orders.
+  * **Regression Test Coverage (`tests/test_broker.py`):** Add a deterministic unit test asserting that all stock bracket `MarketOrderRequest` payloads enforce `TimeInForce.GTC`.
+
 
 
 
