@@ -108,6 +108,8 @@ Evaluated across 1-year (`BTC-USD`, `ETH-USD`, `SOL-USD`) and 2-year (`SPY`, `NV
   ```powershell
   ollama pull gemma4:12b
   ```
+* **Hardware Context:** Developed and benchmarked locally on an **AMD Ryzen 9 9950X3D**, **64GB DDR5 RAM**, and an **NVIDIA RTX 5080 (16GB VRAM)** running `gemma4:12b` via Ollama (~1–3s per structured agent pass, with ample system memory for fast Ollama model caching and parallel backtests). Any CUDA/Metal GPU with **12GB+ VRAM** and **16GB–32GB RAM** can run `gemma4:12b` comfortably, or you can swap in lighter Ollama models (e.g., `gemma4:4b`) in `src/config.py` for lower-VRAM setups.
+
 
 ### 2. Installation & Dashboard Launch
 ```powershell
