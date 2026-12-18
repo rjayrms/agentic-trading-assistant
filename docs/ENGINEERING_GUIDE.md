@@ -95,6 +95,43 @@ if rr_ratio < limits.min_rr_multiple:
 - **Broker Routing (`broker.py`):** Submits whole-share `BRACKET` orders for US equities and fractional `GTC` notional orders for spot crypto, backed by a `60`-second software bracket monitor in `runner.py`.
 - **SQLite Idempotency (`ledger.py`):** Uses `PRAGMA journal_mode=WAL` and a composite `UNIQUE(broker_symbol, timeframe, candle_timestamp_utc)` constraint so restarts never duplicate orders.
 - **Point-in-Time Shadow Sentiment (`sentiment.py`):** Queries news headlines strictly bounded by `end=candle_timestamp_utc` inside isolated `try/except` blocks so feed timeouts never interrupt trade logging.
+```python
+# --- src/broker.py, src/ledger.py & src/sentiment.py ---
+
+# 1. Equity whole-share bracket vs. crypto fractional notional execution (src/broker.py)
+if asset_type == "stock":
+    order_req = MarketOrderRequest(
+        symbol=broker_symbol,
+        qty=max(1, int(decision.qty)),
+        side=order_side,
+        time_in_force=TimeInForce.DAY,  # Phase 6: upgrading to TimeInForce.GTC + 60s guard
+        order_class=OrderClass.BRACKET,
+        take_profit=TakeProfitRequest(limit_price=round(decision.final_take_profit, 2)),
+        stop_loss=StopLossRequest(stop_price=round(decision.final_stop_loss, 2)),
+    )
+else:
+    order_req = MarketOrderRequest(
+        symbol=broker_symbol,
+        notional=round(decision.notional_usd, 2),
+        side=order_side,
+        time_in_force=TimeInForce.GTC,
+    )
+
+# 2. Idempotent SQLite cycle check & WAL connection (src/ledger.py)
+def was_candle_processed(self, broker_symbol: str, timeframe: str, candle_ts: str) -> bool:
+    row = self.conn.execute(
+        """SELECT 1 FROM cycle_logs
+           WHERE broker_symbol = ? AND timeframe = ? AND candle_timestamp_utc = ?""",
+        (broker_symbol, timeframe, candle_ts),
+    ).fetchone()
+    return row is not None
+
+# 3. Point-in-time news clamping to prevent look-ahead bias (src/sentiment.py)
+def fetch_point_in_time_headlines(symbol: str, as_of_utc: datetime, lookback_hours: int = 12) -> list[str]:
+    start_utc = as_of_utc - timedelta(hours=lookback_hours)
+    req = NewsRequest(symbols=symbol, start=start_utc, end=as_of_utc, limit=8)
+    return [article.headline for article in news_client.get_news(req).news]
+```
 
 ---
 

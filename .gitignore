@@ -6,3 +6,8 @@ data/*.db
 data/*.sqlite*
 
 .vscode/
+
+desktop.ini
+data/
+
+docs/ENGINEERING_LEARNING_LOG.md
