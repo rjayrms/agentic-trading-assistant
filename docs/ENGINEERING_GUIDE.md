@@ -227,6 +227,9 @@ streamlit run app.py
 - **Pyramiding:** Adding multiple positions in the same direction on an asset already held, increasing concentrated exposure if uncapped.
 - **Shadow Mode:** Running a new scoring module in production to log telemetry without allowing it to trigger or block live orders until validated.
 - **WAL Mode (Write-Ahead Logging):** SQLite concurrency configuration allowing simultaneous dashboard/monitor reads alongside ledger writes without database lock errors.
+- **Pydantic Schema Validation:** Runtime Python data-validation library that enforces strict field types, numeric bounds (`gt=0.0`), and literal enums on every LLM output and risk threshold before execution.
+- **RSI-14 (Relative Strength Index):** Momentum oscillator (`0–100`) calculated over `14` periods to identify overbought (`> 70`) or oversold (`< 30`) price conditions.
+- **Structured Output (Schema-Constrained Decoding):** Forcing an LLM to emit JSON conforming strictly to a predefined JSON Schema (`model_json_schema()`) at `temperature=0.0` so responses parse deterministically without regex scraping.
 
 ---
 
