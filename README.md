@@ -65,7 +65,8 @@ flowchart TD
 
 ```
 
-* 📖 **[Engineering Notes & Design Decisions](docs/ENGINEERING_NOTES.md)** — Deep dive into deterministic risk guardrails, LLM schema clamping, software brackets, fee-adjusted backtesting, and out-of-sample validation.
+- 📖 **[Engineering Notes & Design Decisions](docs/ENGINEERING_NOTES.md)** — Deep dive into deterministic risk guardrails, LLM schema clamping, software brackets, fee-adjusted backtesting, and out-of-sample validation.
+- 📘 **[Complete System Architecture & Engineering Guide (PDF)](docs/Agentic_Trading_Assistant_Engineering_Guide.pdf)** — Full reference manual with vector architecture diagrams, module walkthroughs, Pydantic contracts, and Phase 6 hardening roadmap.
 
 ---
 
@@ -155,3 +156,9 @@ agentic-trading-assistant/
     ├── backtest.py             # Fee-adjusted historical bar simulator
     └── optimizer.py            # Per-symbol Train/Validation parameter search loop
 ```
+
+## 📄 Copyright & Usage
+
+Copyright © 2026 Ralph Justin Ramos. All Rights Reserved.
+
+This repository and its accompanying Engineering Guide are published publicly for **portfolio, educational, and architectural review purposes only**. No license is granted to copy, modify, distribute, or use this software or its documentation for commercial or production purposes without prior written permission from the author.
