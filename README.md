@@ -66,7 +66,8 @@ flowchart TD
 ```
 
 - 📖 **[Engineering Notes & Design Decisions](docs/ENGINEERING_NOTES.md)** — Deep dive into deterministic risk guardrails, LLM schema clamping, software brackets, fee-adjusted backtesting, and out-of-sample validation.
-- 📘 **[Complete System Architecture & Engineering Guide (PDF)](docs/Agentic_Trading_Assistant_Engineering_Guide.pdf)** — Full reference manual with vector architecture diagrams, module walkthroughs, Pydantic contracts, and Phase 6 hardening roadmap.
+- 📘 **[Complete System Architecture & Engineering Guide](docs/ENGINEERING_GUIDE.md)** — Full reference manual with architecture diagrams, module code walkthroughs, Pydantic contracts, Phase 6 hardening roadmap, and technical glossary.
+
 
 ---
 
