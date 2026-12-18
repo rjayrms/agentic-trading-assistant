@@ -140,12 +140,22 @@ def fetch_point_in_time_headlines(symbol: str, as_of_utc: datetime, lookback_hou
 `backtest.py` replays historical bars using the identical indicator pipeline and `0.20%` round-trip fee/slippage drag (`0.10%` per side) across a strict **70% In-Sample Train / 30% Out-of-Sample Validation** split. `optimizer.py` persists validated per-symbol parameter profiles and operator Strategy Notes inside `data/best_strategy.json`, while `app.py` renders a two-tab Streamlit control center with live telemetry, candlestick stop/target overlays, and CSV exports.
 
 ```python
+# --- src/backtest.py & src/optimizer.py ---
+
+# 1. Strict 70% Train / 30% Out-of-Sample Validation with 10 bps/side fee drag (src/backtest.py)
 split_idx = int(len(bars) * 0.70)
 train_bars, val_bars = bars.iloc[:split_idx], bars.iloc[split_idx:]
 train_stats = simulate_bars(train_bars, candidate_params, fee_bps=10.0)
 val_stats = simulate_bars(val_bars, candidate_params, fee_bps=10.0)
+
+# 2. Persist validated per-symbol strategy profile & operator notes (src/optimizer.py)
 if val_stats.profit_factor > 1.25 and val_stats.trades >= 5:
-    save_symbol_profile(symbol, candidate_params, val_stats)
+    profiles[broker_symbol] = {
+        "params": candidate_params.model_dump(),
+        "out_of_sample_pf": round(val_stats.profit_factor, 2),
+        "strategy_notes": operator_notes.strip(),
+    }
+    Path("data/best_strategy.json").write_text(json.dumps(profiles, indent=2))
 ```
 
 ---
