@@ -217,19 +217,23 @@ streamlit run app.py
 ## 10. Glossary of Engineering & Quantitative Terms
 
 - **ATR (Average True Range):** Volatility indicator measuring average price range over `14` bars, used to calibrate stop distances and volatility-scaled sizing.
+- **Basis Points (bps):** Financial unit equal to `0.01%` (`10 bps = 0.10%`), used in `backtest.py` to model realistic per-side trading fees and slippage.
 - **Bracket Order:** Entry order paired with linked stop-loss and take-profit exit legs so downside risk is capped automatically upon fill.
 - **Circuit Breaker (Deterministic Risk Gate):** Hard-coded Python validation rule that blocks or modifies trades independently of LLM confidence.
 - **Closed-Bar Evaluation:** Slicing off the active incomplete candle (`iloc[:-1]`) so indicators and decisions rely exclusively on finalized prices.
 - **EMA-200 (200-Period Exponential Moving Average):** Long-term trend filter separating bullish regimes (price above `EMA-200`) from bearish regimes (price below `EMA-200`).
+- **GTC vs. DAY (Time-in-Force):** Order expiration policies; `DAY` cancels unfilled or resting child bracket orders at `16:00 ET` market close, whereas `GTC` (Good-Til-Canceled) remains active across sessions.
 - **Idempotency:** Guarantee that re-running a cycle on the same `(symbol, timeframe, candle_timestamp)` never submits duplicate broker orders.
 - **Out-of-Sample Validation:** Testing tuned parameters on an unseen `30%` holdout slice after optimizing on the initial `70%` training slice to detect overfitting.
 - **Point-in-Time Clamping:** Restricting historical news queries to `end=candle_timestamp_utc` so sentiment evaluation never peeks at future headlines.
+- **Profit Factor:** Ratio of gross winning trade dollars to gross losing trade dollars (`> 1.0` indicates net profitability; `optimizer.py` requires `> 1.25` out-of-sample).
+- **Pydantic Schema Validation:** Runtime Python data-validation library that enforces strict field types, numeric bounds, and literal enums on every LLM output and risk threshold before execution.
 - **Pyramiding:** Adding multiple positions in the same direction on an asset already held, increasing concentrated exposure if uncapped.
-- **Shadow Mode:** Running a new scoring module in production to log telemetry without allowing it to trigger or block live orders until validated.
-- **WAL Mode (Write-Ahead Logging):** SQLite concurrency configuration allowing simultaneous dashboard/monitor reads alongside ledger writes without database lock errors.
-- **Pydantic Schema Validation:** Runtime Python data-validation library that enforces strict field types, numeric bounds (`gt=0.0`), and literal enums on every LLM output and risk threshold before execution.
+- **Risk/Reward Ratio (R/R):** Potential profit distance (`|target - entry|`) divided by stop-loss risk distance (`|entry - stop|`), enforced at `>= 1.50x` after stop clamping.
 - **RSI-14 (Relative Strength Index):** Momentum oscillator (`0–100`) calculated over `14` periods to identify overbought (`> 70`) or oversold (`< 30`) price conditions.
+- **Shadow Mode:** Running a new scoring module in production to log telemetry without allowing it to trigger or block live orders until validated.
 - **Structured Output (Schema-Constrained Decoding):** Forcing an LLM to emit JSON conforming strictly to a predefined JSON Schema (`model_json_schema()`) at `temperature=0.0` so responses parse deterministically without regex scraping.
+- **WAL Mode (Write-Ahead Logging):** SQLite concurrency configuration allowing simultaneous dashboard/monitor reads alongside ledger writes without database lock errors.
 
 ---
 
