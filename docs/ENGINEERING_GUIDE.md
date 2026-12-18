@@ -131,6 +131,19 @@ def fetch_point_in_time_headlines(symbol: str, as_of_utc: datetime, lookback_hou
     start_utc = as_of_utc - timedelta(hours=lookback_hours)
     req = NewsRequest(symbols=symbol, start=start_utc, end=as_of_utc, limit=8)
     return [article.headline for article in news_client.get_news(req).news]
+# 4. Main orchestration loop tying all gates together (src/runner.py)
+def process_single_asset(asset: AssetConfig, broker: BrokerAdapter, ledger: TradeLedger, timeframe: str = "1h") -> str:
+    if not broker.is_asset_tradable_now(asset.asset_type):
+        return f"[SKIP] {asset.broker_symbol}: Market closed."
+    snapshot = fetch_market_snapshot(asset.data_symbol, asset.asset_type, interval=timeframe)
+    if ledger.was_candle_processed(asset.broker_symbol, timeframe, snapshot.candle_timestamp_utc):
+        return f"[DEDUP] {asset.broker_symbol}: Candle already evaluated."
+    report = run_analyst_agent(snapshot)
+    proposal = run_strategist_agent(snapshot, report)
+    decision = evaluate_trade_risk(proposal, broker.get_account_state(), snapshot, asset.asset_type, ledger, LIMITS)
+    exec_result = broker.execute_order(...) if decision.approved else None
+    shadow = evaluate_shadow_sentiment(..., candle_timestamp_utc=snapshot.candle_timestamp_utc)
+    ledger.log_cycle(..., sentiment_score=shadow.sentiment_score, sentiment_summary=shadow.summary)
 ```
 
 ---
